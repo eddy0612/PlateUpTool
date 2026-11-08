@@ -103,8 +103,9 @@ namespace PlateUpTool_Integration
         }
 
         // --- Encoder matching encodeState in src/store/restaurant.js ---
-        public string EncodeStateForUrl() {
-            var stateObj = exportState;
+        // Static, and takes the state to encode: PUT_Net needs to encode a state that was decoded from
+        // a client's string, which has nothing to do with this system instance's own exportState.
+        public static string EncodeStateForUrl(PUTState stateObj) {
             var tabs = stateObj.tabs ?? new List<PUTTab>();
             var cells = stateObj.gridCells ?? new List<PUTGridCell>();
             var wallEntries = stateObj.walls ?? new Dictionary<string,string>();
@@ -269,7 +270,7 @@ namespace PlateUpTool_Integration
         }
 
         // --- Decoder matching encodeState in src/store/restaurant.js ---
-        public PUTState DecodeStateFromUrl(string encoded) {
+        public static PUTState DecodeStateFromUrl(string encoded) {
             var bytes = Base64UrlDecode(encoded);
             var r     = new BitReader(bytes);
             var state = new PUTState();
@@ -390,8 +391,62 @@ namespace PlateUpTool_Integration
         // ======================================================================================================================
         // Above code all produced by AI to represent the state object maintained in the JavaScript web based tool
         // ======================================================================================================================
-        private static PUT_Exporter _instance;
-        private static int ExportOption = 1;
+        // internal, not private: PUT_Net (the client<->host pipe) has to reach the one instance that
+        // belongs to the running world, and has to say which export site the URL is for.
+        internal static PUT_Exporter _instance;
+        internal static int ExportOption = 1;
+
+        // ---- who asked (PUT_Net) -------------------------------------------------------------
+        // Everything below is single-flight, exactly like the existing ExportOption / ImportStage
+        // statics already are: one export or import at a time, and this says whether the answer is for
+        // the machine we are running on (0) or for a client that asked over the network (its
+        // InputSourceIdentifier).  ActiveRequesterId is echoed straight back to the sender, so 0 also
+        // means "do not send anything anywhere, just do it here".
+        internal static int ActiveRequesterId = 0;
+
+        // Import state a client sent us, for the import that is about to run.  Null for a host-local
+        // import (which reads this machine's clipboard instead) and once it has been consumed.
+        internal static string PendingImportState = null;
+
+        /// Entry point used by the menu (requesterId 0) and by PUT_NetSystem on the host.
+        internal static void RequestExport(int option, int requesterId)
+        {
+            ActiveRequesterId = requesterId;
+            if (_instance == null) { PUT_Menu.ShowMessage("PlateUpTool is not ready yet."); return; }
+            _instance.ExportDesign(option);
+        }
+
+        /// state == null means "read this machine's clipboard", which is what a host does for itself.
+        internal static void RequestImport(string state, int requesterId)
+        {
+            ActiveRequesterId = requesterId;
+            PendingImportState = state;
+            if (_instance == null) { PUT_Menu.ShowMessage("PlateUpTool is not ready yet."); return; }
+            _instance.ImportDesign();
+        }
+
+        internal static void RequestDump()
+        {
+            ActiveRequesterId = 0;
+            if (_instance == null) { PUT_Menu.ShowMessage("PlateUpTool is not ready yet."); return; }
+            _instance.DumpDataDesign();
+        }
+
+        /// The site a finished state is opened at (the same three options the menu has always offered).
+        internal static string BuildUrl(string stateString, int option)
+        {
+            if (option == 2) return "http://localhost:5173/#state=" + stateString;
+            if (option == 3) return "https://eddy0612.github.io/PlateUpTool/dev/#state=" + stateString;
+            return "https://eddy0612.github.io/PlateUpTool/#state=" + stateString;
+        }
+
+        /// A request has finished (successfully or not): forget who asked and any state they sent, so a
+        /// later host-local export/import cannot pick up somebody else's left-overs.
+        private static void FinishRequest()
+        {
+            ActiveRequesterId = 0;
+            PendingImportState = null;
+        }
 
         // Cached import state between stages
         private List<ImportPairing> cachedPairings = null;
@@ -440,7 +495,9 @@ namespace PlateUpTool_Integration
             if (!(GameInfo.CurrentScene == SceneType.Kitchen))
             {
                 PlateUpTool_Integration.TDbg("Not in kitchen mode so doing nothing");
+                // Say why first (PUT_Net forwards this to whichever client asked), then forget who asked.
                 UserFeedback("Must be in a restaurant to export");
+                FinishRequest();
                 return;
             }
             PlateUpTool_Integration.TDbg("In kitchen mode so continuing");
@@ -461,10 +518,15 @@ namespace PlateUpTool_Integration
             PlateUpTool_Integration.TDbg("ImportDesign called.");
 
             // We cannot reimport whilst an import is already going on
+            // A refusal below has to drop PendingImportState too, otherwise a client's design could be
+            // picked up by a completely separate import that happens later.
             if (ImportStage != STAGE0_IDLE)
             {
                 PlateUpTool_Integration.TDbg("Already at import stage " + ImportStage + " - aborting");
+                // Say why first (PUT_Net forwards this to whichever client asked), then forget who asked
+                // and drop the design they sent us.
                 UserFeedback("Please let the previous import complete first");
+                FinishRequest();
                 return;
             }
 
@@ -473,6 +535,7 @@ namespace PlateUpTool_Integration
             {
                 PlateUpTool_Integration.TDbg("Not in kitchen mode so doing nothing");
                 UserFeedback("Must be in a restaurant to be able to import");
+                FinishRequest();
                 return;
             }
             PlateUpTool_Integration.TDbg("In kitchen mode so continuing");
@@ -482,6 +545,7 @@ namespace PlateUpTool_Integration
             {
                 PlateUpTool_Integration.TDbg("Not in prep mode, doing nothing");
                 UserFeedback("Must be in prepare mode to be able to import");
+                FinishRequest();   // drops PendingImportState too
                 return;
             }
             PlateUpTool_Integration.TDbg("In prep mode so continuing");
@@ -547,6 +611,7 @@ namespace PlateUpTool_Integration
                         PlateUpTool_Integration.TDbg("Failed at stage 1, abandoning");
                         base.EntityManager.DestroyEntity(value2);
                         ImportStage = STAGE0_IDLE;
+                        FinishRequest();
                     }
 
                 } else if (EntryStage == STAGE2_WAITONTABLES) {
@@ -564,6 +629,7 @@ namespace PlateUpTool_Integration
                         PlateUpTool_Integration.TDbg("Failed at import stage 2, abandoning");
                         base.EntityManager.DestroyEntity(value2);
                         ImportStage = STAGE0_IDLE;
+                        FinishRequest();
                     }
 
                 } else if (EntryStage == STAGE4_WAITONCHAIRS) {
@@ -580,9 +646,12 @@ namespace PlateUpTool_Integration
                     }
                     catch { }
 
-                    // A true response means we gave up for some reason, so abandon this import
+                    // Getting to stage 4 means the import worked: say so (which PUT_Net forwards to the
+                    // client that asked), then forget who asked.
                     base.EntityManager.DestroyEntity(value2);
                     ImportStage = STAGE0_IDLE;
+                    UserFeedback("Import finished");
+                    FinishRequest();
 
                 } else {
 
@@ -840,15 +909,14 @@ namespace PlateUpTool_Integration
                     }
                 }
             }
-            string urlState = EncodeStateForUrl();
+            string urlState = EncodeStateForUrl(exportState);
             PlateUpTool_Integration.TDbg("Finished, state for my app: " + urlState);
-            if (ExportOption == 2) {
-                System.Diagnostics.Process.Start("http://localhost:5173/#state=" + urlState);
-            } else if (ExportOption == 3) {
-                System.Diagnostics.Process.Start("https://eddy0612.github.io/PlateUpTool/dev/#state=" + urlState);
-            } else {
-                System.Diagnostics.Process.Start("https://eddy0612.github.io/PlateUpTool/#state=" + urlState);
-            }
+
+            // Hand the finished URL to PUT_Net: on the host / single player that opens the browser here
+            // exactly as before; for a request that came from a client it is sent back as a string and
+            // that machine opens it (the host must not open somebody else's browser).
+            PUT_Net.ReplyUrl(BuildUrl(urlState, ExportOption));
+            FinishRequest();
         }
 
         // ===================================================================================================
@@ -1503,46 +1571,60 @@ namespace PlateUpTool_Integration
         {
             PlateUpTool_Integration.TDbg("Called to import from the clipboard, stage1");
 
-            // Try PNG clipboard first (handles exported images, and Discord-shared images
-            // via stego LSBs).  Fall back to text clipboard (#state= URL or raw encoded
-            // state string) if no suitable PNG is found.
-            PUTState importedState = TryImportFromPngClipboard();
-            if (importedState == null)
+            // Two ways for stage 1 to be given the design:
+            //   * a client asked us to import, and PUT_NetSystem handed the state string it received
+            //     into PendingImportState (the client did the clipboard/picture work on its own machine);
+            //   * we are doing this for ourselves, so read it off this machine's clipboard as before.
+            // Either way the result is the same PUTState, and everything below is unchanged.
+            PUTState importedState = null;
+
+            string wireState = PendingImportState;
+            PendingImportState = null;   // consume it immediately: it belongs to this import only
+
+            if (wireState != null)
             {
-                string clipboardText = (GUIUtility.systemCopyBuffer ?? "").Trim();
-                if (string.IsNullOrEmpty(clipboardText))
+                PlateUpTool_Integration.TDbg("Importing the " + wireState.Length + " character state a client sent");
+                try
                 {
-                    PlateUpTool_Integration.TDbg("Clipboard contains neither a PNG image nor text, aborting import");
-                    UserFeedback("Clipboard does not contain anything");
+                    importedState = DecodeStateFromUrl(wireState);
+                }
+                catch (Exception ex)
+                {
+                    PlateUpTool_Integration.TDbg("Failed to decode the state a client sent: " + ex.Message);
+                    UserFeedback("The host could not read the design your game sent - please report if unexpected");
                     return true;
                 }
-
-                // Support both a raw encoded state and a full URL containing #state=
-                string encodedState = clipboardText;
-                int stateMarker = clipboardText.IndexOf("/#state=");
-                if (stateMarker >= 0) {
-                    encodedState = clipboardText.Substring(stateMarker + 8);
-                    PlateUpTool_Integration.TDbg("Clipboard Text: " + encodedState);
-
-                    try
-                    {
-                        importedState = DecodeStateFromUrl(encodedState);
-                    }
-                    catch (Exception ex)
-                    {
-                        PlateUpTool_Integration.TDbg("Failed to decode clipboard state: " + ex.Message);
-                        UserFeedback("Failed to decode clipboard state - please report if unexpected");
-                        return true;
-                    }
-                } else {
-                    PlateUpTool_Integration.TDbg("Failed to decode clipboard as text or png");
+            }
+            else
+            {
+                string clipboardError;
+                string clipboardState = BuildStateFromClipboard(out clipboardError);   // PNG (or stego PNG) first, then text
+                if (clipboardState == null)
+                {
+                    UserFeedback(clipboardError);
+                    return true;
+                }
+                try
+                {
+                    importedState = DecodeStateFromUrl(clipboardState);
+                }
+                catch (Exception ex)
+                {
+                    PlateUpTool_Integration.TDbg("Failed to decode clipboard state: " + ex.Message);
                     UserFeedback("Failed to decode clipboard data as PlateUpTool URL or Picture - please report if unexpected");
                     return true;
                 }
-
-                PlateUpTool_Integration.TDbg("Decoded text state: " + importedState.roomWidth + "x" + importedState.roomHeight +
-                    ", " + importedState.gridCells.Count + " cells, " + importedState.walls.Count + " walls");
             }
+
+            if (importedState == null)
+            {
+                PlateUpTool_Integration.TDbg("Decoding produced no state, aborting import");
+                UserFeedback("Failed to decode clipboard data as PlateUpTool URL or Picture - please report if unexpected");
+                return true;
+            }
+
+            PlateUpTool_Integration.TDbg("Decoded state: " + importedState.roomWidth + "x" + importedState.roomHeight +
+                ", " + importedState.gridCells.Count + " cells, " + importedState.walls.Count + " walls");
 
             // - Verify the room dimensions match
             Bounds bounds = base.Bounds;
@@ -2641,7 +2723,10 @@ namespace PlateUpTool_Integration
 
         private void UserFeedback(string msg) {
             PlateUpTool_Integration.TDbg("UserFeedback: " + msg);
-            PUT_Menu<MenuAction>._this.showError(msg);
+            // Used to write straight into the host's own menu.  Now PUT_Net decides: it shows the text
+            // here (null-safe when no menu is open) and, when this request came from a client, forwards
+            // it so that player's menu shows the same thing.
+            PUT_Net.NotifyRequester(msg);
         }
     }
 }
