@@ -69,6 +69,12 @@ namespace PlateUpTool_Integration
         ReplyUrl    = 11,   // Message = the full URL; the client opens it on its own machine
         ReplyNotice = 12,   // Message = progress / result text to show in the menu
         ReplyFail   = 13,   // Message = why the host could not do it
+
+        // host -> every client, not an answer to anybody's request: "this is where my import gate stands
+        // right now".  Sent when the host flips its menu switch and again every couple of seconds, which
+        // is how a player who joined mid-run (or missed the moment it changed) still hears the truth.
+        // See PUT_NetSystem.BroadcastImportPolicy and PUT_Menu's status line.
+        ImportPolicy = 14,  // AllowClientImports = whether clients may import
     }
 
     /// host -> client payload.  Travels as an IViewData member of the game's EntityUpdate union.
@@ -80,6 +86,10 @@ namespace PlateUpTool_Integration
         [Key(1)] public int RequesterId;   // InputSourceIdentifier.Identifier of the machine to show this on
         [Key(2)] public PUT_Kind Kind;
         [Key(3)] public string Message;    // URL or menu text
+
+        // Only ImportPolicy uses this: the host's "clients may / may not import" switch, mirrored on each
+        // client into PUT_Net.HostAllowsClientImports so its menu can say what the host currently allows.
+        [Key(4)] public bool AllowClientImports;
 
         // Replies are events, not repeating state.  IncrementalViewSystemBase.SendUpdate skips a
         // payload that looks identical to the previous one (plan2 3.7), so without this a second reply
@@ -232,6 +242,26 @@ namespace PlateUpTool_Integration
         private ViewIdentifier _viewId;
         private bool _haveViewId;
 
+        // ---- the host's import gate (PUT_Menu's "Import from clients" switch) ----------------------
+        // False (the default, and what every load starts at - it is deliberately never saved) means only
+        // the machine running this world may import: a client's ImportRequest is answered with a refusal
+        // instead of being applied.  Export is never gated, for anybody.
+        //
+        // It lives on the system instance rather than in a static because the game recreates every system
+        // for every world, so a new game, a re-host or a save-and-load lands back on "host only" without
+        // anyone having to remember to reset it.  The menu reaches it through this class's static
+        // Instance handle, the same KitchenLib idiom it already uses for PUT_NetView.Active.
+        internal bool AllowClientImports = false;
+
+        // What the clients were last told, so a packet is only worth sending when that has changed...
+        private bool _policyTold;
+        private bool _policyToldValue;
+        // ...and otherwise on a timer, which is what tells a player who joined later, or a client that
+        // was not listening at the moment the host flipped its switch, without the host having to keep
+        // track of who is connected.
+        private float _policyToldAt;
+        private const float PolicyRepeatSeconds = 2f;
+
         protected override void Initialise()
         {
             base.Initialise();
@@ -265,6 +295,9 @@ namespace PlateUpTool_Integration
                 // The view entity itself is KitchenLib's job (ViewUtils.RegisterView -> ViewCreator),
                 // which runs in every world; all that is left here is the host-only traffic.
                 RefreshViewId();
+                // Cheap: it stays quiet unless the gate has moved, or two seconds have passed since the
+                // last time the clients were told.
+                BroadcastImportPolicy();
                 DrainRequests();
             }
             else
@@ -337,6 +370,18 @@ namespace PlateUpTool_Integration
                     break;
 
                 case PUT_Kind.ImportRequest:
+                    // The gate, enforced where it has to be: here, on the host.  A client's own menu tries
+                    // to say the same thing before it sends anything, but its copy of the answer is only
+                    // ever as fresh as the last ImportPolicy broadcast, so this is the decision that counts.
+                    //
+                    // Host and single player never come through here at all - PUT_Net.RequestImport sends
+                    // them straight into PUT_Exporter - so the host importing for itself is unaffected.
+                    if (!AllowClientImports)
+                    {
+                        PlateUpTool_Integration.TDbg("PUT_Net host refusing a client import (client imports are off).");
+                        SendToRequester(request.RequesterId, PUT_Kind.ReplyFail, PUT_Net.HostOnlyImportMessage);
+                        return;
+                    }
                     if (string.IsNullOrEmpty(request.State))
                     {
                         SendToRequester(request.RequesterId, PUT_Kind.ReplyFail, "The host received an empty design.");
@@ -367,12 +412,70 @@ namespace PlateUpTool_Integration
             });
             PlateUpTool_Integration.TDbg("PUT_Net host sending: " + kind + " to " + requesterId);
         }
+
+        /// The host's own menu flipping the import gate.  Nothing else moves the flag, and telling the
+        /// clients about it is BroadcastImportPolicy's job, one frame later.
+        internal void SetImportPolicy(bool allow)
+        {
+            if (AllowClientImports == allow) return;
+            AllowClientImports = allow;
+            _policyTold = false;   // makes BroadcastImportPolicy speak up on the next OnUpdate
+        }
+
+        /// "Everyone, this is where my import gate stands".  RequesterId 0 says it belongs to no single
+        /// machine, which is what PUT_Net.HandleReply looks for before accepting a policy packet - and
+        /// what it ignores on the host itself, whose own SendUpdate also reaches its local view object
+        /// through the local half of SplitRouter.
+        private void BroadcastImportPolicy()
+        {
+            // Nowhere to send it until AddNewViews has linked our view entity and handed us an identifier.
+            // Dropping _policyTold here is deliberate: a world that has to re-link its view tells everybody
+            // again rather than trusting that they still remember.
+            if (!_haveViewId)
+            {
+                _policyTold = false;
+                return;
+            }
+
+            // UnityEngine.Time on purpose: inside a system class the plain name Time is the game's own
+            // SGameTime, and this timer is about real seconds (a host that has its pause menu open, or a
+            // world running at a scaled time step, still has to keep telling its clients).
+            bool repeatDue = UnityEngine.Time.realtimeSinceStartup - _policyToldAt >= PolicyRepeatSeconds;
+            if (_policyTold && _policyToldValue == AllowClientImports && !repeatDue) return;
+
+            if (!_policyTold || _policyToldValue != AllowClientImports)
+            {
+                PlateUpTool_Integration.TDbg("PUT_Net host: client imports are now " +
+                    (AllowClientImports ? "allowed." : "not allowed (host only)."));
+            }
+
+            _policyTold = true;
+            _policyToldValue = AllowClientImports;
+            _policyToldAt = UnityEngine.Time.realtimeSinceStartup;
+
+            SendUpdate(_viewId, new PUT_ViewData
+            {
+                ProtocolVersion = PUT_Net.ProtocolVersion,
+                RequesterId = 0,
+                Kind = PUT_Kind.ImportPolicy,
+                AllowClientImports = AllowClientImports
+            });
+        }
     }
 
     /// Everything the menu talks to.
     internal static class PUT_Net
     {
-        internal const int ProtocolVersion = 1;
+        // 2: PUT_Kind.ImportPolicy and PUT_ViewData.AllowClientImports, i.e. the host's import gate.  It
+        // went up rather than staying at 1 because a PlateUpTool that predates the gate would happily run
+        // an import a newer host means to refuse - mixed versions get the "please match them" message
+        // instead of quietly disagreeing about whether an import was allowed.
+        internal const int ProtocolVersion = 2;
+
+        // The one wording for "the host will not take an import from you", shared by the client's early
+        // refusal (when it already knows) and the host's answer (when the client's copy was out of date).
+        internal const string HostOnlyImportMessage =
+            "The host has PlateUpTool set to host-only imports - ask them to switch \"Import from clients\" on in their PlateUpTool menu.";
 
         // Characters of state string we are willing to put on the wire.  The game splits/warns above
         // ~2000 byte packets (NetworkRouter + PlatformSettings.LargeMessageBehaviour) and a normal 16x12
@@ -437,10 +540,24 @@ namespace PlateUpTool_Integration
         private static PUT_RequestData pending;
         private static float pendingAt;
 
+        // What the host says its import gate is, mirrored from its ImportPolicy broadcasts.  null means
+        // "it has never told us": against a host running an older PlateUpTool, or in the first moments
+        // after joining.  A menu with nothing to claim says nothing, leaves the buttons as they were, and
+        // lets the host's own answer (or refusal) be the thing the player reads.
+        internal static bool? HostAllowsClientImports = null;
+
         /// True for the host and for single player: everything can happen in process, as it always did.
         internal static bool IsLocalGame()
         {
             return Session.NetworkedPlayState.IsOwnGame();
+        }
+
+        /// True only for the hosting player of a *networked* game - the one place an import gate means
+        /// something, since single player has no clients to gate and a client has no gate of its own to
+        /// offer anybody.  This is where PUT_Menu shows (and only here) its "Import from clients" switch.
+        internal static bool IsNetworkHost()
+        {
+            return Session.NetworkedPlayState == NetworkedPlayState.Host;
         }
 
         private static int LocalId()
@@ -474,7 +591,19 @@ namespace PlateUpTool_Integration
         {
             if (IsLocalGame())
             {
+                // Host / single player: this machine imports for itself, which the gate has never been
+                // about and does not touch, whatever the host's menu switch says.
                 PUT_Exporter.RequestImport(null, 0);
+                return;
+            }
+
+            // Known-blocked, so refuse here rather than read a clipboard, encode a couple of kilobytes,
+            // ship them and be handed the same sentence back a round trip later.  This is a courtesy to
+            // the player, not the rule: PUT_NetSystem.HandleRequest is what actually decides.
+            if (HostAllowsClientImports == false)
+            {
+                PlateUpTool_Integration.TDbg("PUT_Net: refusing a client-side import, the host has them switched off");
+                PUT_Menu.ShowMessage(HostOnlyImportMessage);
                 return;
             }
 
@@ -531,6 +660,23 @@ namespace PlateUpTool_Integration
         {
             if (reply == null) return;                 // no union opener on the sender, or a foreign payload
             if (reply.ProtocolVersion != ProtocolVersion) return;
+
+            // The import gate is a broadcast about the host, not an answer to one player's request, so it
+            // is taken out of the "is this one mine" test below - and ignored by the host, which hears its
+            // own SendUpdate through the local half of SplitRouter and has no use for being told what it
+            // just decided.
+            if (reply.Kind == PUT_Kind.ImportPolicy)
+            {
+                if (IsLocalGame()) return;
+                if (HostAllowsClientImports != reply.AllowClientImports)
+                {
+                    HostAllowsClientImports = reply.AllowClientImports;
+                    PlateUpTool_Integration.TDbg("PUT_Net client: the host has client imports " +
+                        (HostAllowsClientImports == true ? "allowed." : "switched to host only."));
+                }
+                return;
+            }
+
             if (reply.RequesterId != LocalId()) return;
 
             pending = null;
@@ -573,6 +719,10 @@ namespace PlateUpTool_Integration
         internal static void ClearPending()
         {
             pending = null;
+            // A world going away takes its host's policy with it.  The next game has a different host
+            // (or none at all), and a leftover "the host allows imports" from the previous one is exactly
+            // the kind of thing that makes a menu lie about a switch nobody has touched yet.
+            HostAllowsClientImports = null;
         }
 
         // -------------------------------------------------------------- host side: answer
