@@ -3,6 +3,7 @@ using Kitchen;
 using Kitchen.Modules;
 using KitchenLib;
 using System;
+using System.Collections.Generic;   // List<bool> / List<string> for the host's "Import from clients" option
 using System.Runtime.Serialization;
 using System.Net;
 
@@ -45,6 +46,46 @@ namespace PlateUpTool_Integration
                 AddButton("Import design from clipboard", delegate {
                     ImportFromPUT();
                 });
+
+                // ---- who may import ---------------------------------------------------------------
+                // Host side: the switch itself, shown only to the hosting player of a networked game (see
+                // PUT_Net.IsNetworkHost - single player has nobody to gate and a client has no gate of its
+                // own to offer).  Deliberately not a KitchenLib BoolPreference: nothing here is saved, so
+                // every load starts back at "Host only" and only this run's host can open it, which is
+                // what the setting is for.  PUT_NetSystem keeps the value, and broadcasts it to the clients.
+                if (PUT_Net.IsNetworkHost() && PUT_NetSystem.Instance != null)
+                {
+                    PUT_NetSystem host = PUT_NetSystem.Instance;   // captured now, in case the world goes away mid-menu
+                    AddLabel("Import from clients");
+                    Add(new Option<bool>(
+                        new List<bool> { false, true },
+                        host.AllowClientImports,
+                        new List<string> { "Host only", "Host and clients" }
+                    )).OnChanged += delegate (object _, bool allow) {
+                        host.SetImportPolicy(allow);
+                    };
+                }
+
+                // Client side: what the host currently allows, read straight from the host's ImportPolicy
+                // broadcasts (PUT_NetSystem.BroadcastImportPolicy).  null = it has never told us, which is
+                // what a host running an older PlateUpTool looks like from here, so in that case nothing is
+                // claimed and the host's own reply - including its refusal - is what the player sees.
+                //
+                // This line is written when the menu is built, so a host that flips its switch while this
+                // menu is already open shows up the next time it is opened; the host repeats its broadcast
+                // every couple of seconds, so it is never more than a couple of seconds out of date.
+                if (!PUT_Net.IsLocalGame())
+                {
+                    if (PUT_Net.HostAllowsClientImports == true)
+                    {
+                        AddInfo("The host is currently allowing imports from clients.");
+                    }
+                    else if (PUT_Net.HostAllowsClientImports == false)
+                    {
+                        AddInfo("The host is only importing for itself - ask them to switch \"Import from clients\" on.");
+                    }
+                }
+
                 New<SpacerElement>();
                 AddButton("Capture diagnostic data", delegate {
                     DumpData();

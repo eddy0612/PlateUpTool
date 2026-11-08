@@ -9,7 +9,7 @@ namespace PlateUpTool_Integration
         // ========= Constants ===========
         public const string MOD_ID = "com.eddy0612.plateuptool";
         public const string MOD_NAME = "PlateUpTool";
-        public const string MOD_VERSION = "0.0.5";
+        public const string MOD_VERSION = "1.0.0";
 
         // ========= Class wide variables ===========
         internal static KitchenLib.Logging.KitchenLogger Logger;
