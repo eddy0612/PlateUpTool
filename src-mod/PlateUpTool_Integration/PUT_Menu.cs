@@ -13,7 +13,6 @@ namespace PlateUpTool_Integration
     {
         // Toggle to enable/disable the Dump Data menu action
         public PUT_Menu(Transform container, ModuleList module_list) : base(container, module_list) { }
-        internal PUT_Exporter myPUT_Exporter = new PUT_Exporter();
 
         internal static string ErrorMessage = null;
         public static PUT_Menu<T> _this = null;
@@ -50,6 +49,17 @@ namespace PlateUpTool_Integration
                 AddButton("Capture diagnostic data", delegate {
                     DumpData();
                 });
+                // Only ever shown to a remote client: the invisible view object that carries requests to
+                // the host is created by the HOST's PlateUpTool, so having no object here means the host
+                // is not running the mod and these buttons cannot do anything (PUT_Net explains why when
+                // they are pressed).
+                if (!PUT_Net.IsLocalGame() && PUT_NetView.Active == null) {
+                    AddInfo("The host also needs PlateUpTool (and KitchenLib) installed and enabled for these to work.");
+                } else if (!PUT_Net.IsLocalGame() && !PUT_Net.PayloadsAreBridged()) {
+                    // The host's PlateUpTool is reachable, but this machine's own serialiser does not know
+                    // PlateUpTool's payload types, so nothing we send would survive the trip.
+                    AddInfo("This game also needs KitchenPlatePatch installed and enabled for PlateUpTool to talk to the host.");
+                }
             } else {
                 New<SpacerElement>();
                 New<SpacerElement>();
@@ -71,13 +81,16 @@ namespace PlateUpTool_Integration
             Redraw();
         }
 
+
         void ExportToPUT(int option)
         {
             PlateUpTool_Integration.TDbg("Exporting to PlateUpTool...");
             try
             {
-                myPUT_Exporter.ExportDesign(option);
-                PlateUpTool_Integration.TDbg("Exported to PlateUpTool successfully.");
+                // Host / single player: the export runs here and the browser opens here, as always.
+                // Client: the request goes to the host, which sends the finished URL back and we open it.
+                PUT_Net.RequestExport(option);
+                PlateUpTool_Integration.TDbg("Export requested.");
             }
             catch (Exception ex)
             {
@@ -89,8 +102,10 @@ namespace PlateUpTool_Integration
             PlateUpTool_Integration.TDbg("Importing from clipboard into PlateUpTool...");
             try
             {
-                myPUT_Exporter.ImportDesign();
-                PlateUpTool_Integration.TDbg("Queued up imported from clipboard into PlateUpTool successfully.");
+                // Host / single player: read this machine's clipboard and import here.
+                // Client: read this machine's clipboard here, and only send the state string to the host.
+                PUT_Net.RequestImport();
+                PlateUpTool_Integration.TDbg("Import requested.");
             }
             catch (Exception ex)
             {
@@ -102,12 +117,46 @@ namespace PlateUpTool_Integration
             PlateUpTool_Integration.TDbg("Dumping game data to log...");
             try
             {
-                myPUT_Exporter.DumpDataDesign();
+                // Reading the room out of the ECS only works where the room actually is, i.e. on the host.
+                if (!PUT_Net.IsLocalGame())
+                {
+                    PUT_Menu.ShowMessage("Only the host can capture diagnostic data.");
+                    return;
+                }
+                PUT_Exporter.RequestDump();
                 PlateUpTool_Integration.TDbg("DumpData completed.");
             }
             catch (Exception ex)
             {
                 PlateUpTool_Integration.TError("Failed to dump data: " + ex.Message);
+            }
+        }
+    }
+
+    // Not the menu itself: a doorway to it.  PUT_Menu is generic (KitchenLib's KLMenu<T> needs a type
+    // argument), and the code with something to say - PUT_Net reacting to a client, PUT_Exporter half
+    // way through an import stage machine - should not have to know which flavour is on screen.
+    internal static class PUT_Menu
+    {
+        /// Print into whichever PlateUpTool menu is open right now.  Null-safe because most of what gets
+        /// said happens on the host in answer to a client's request, when nobody's menu is open there;
+        /// in that case it goes to the log instead, and PUT_Net forwards it to the client that asked.
+        internal static void ShowMessage(string message)
+        {
+            if (message == null) return;
+            PUT_Menu<MenuAction> menu = PUT_Menu<MenuAction>._this;
+            if (menu == null)
+            {
+                PlateUpTool_Integration.TDbg("Menu message with no menu open: " + message);
+                return;
+            }
+            try
+            {
+                menu.showError(message);
+            }
+            catch (Exception ex)
+            {
+                PlateUpTool_Integration.TWarn("Could not show a menu message (" + ex.Message + "): " + message);
             }
         }
     }

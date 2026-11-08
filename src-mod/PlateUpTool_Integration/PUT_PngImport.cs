@@ -82,7 +82,7 @@ namespace PlateUpTool_Integration
         /// Tries the tEXt chunk first (fast, no pixel decoding), then stego LSBs
         /// (slower but survives Discord).  Returns null if no suitable PNG is found.
         /// </summary>
-        private PUTState TryImportFromPngClipboard()
+        private static PUTState TryImportFromPngClipboard()
         {
             PlateUpTool_Integration.TDbg("TryImportFromPngClipboard: checking for PNG on clipboard");
 
@@ -335,6 +335,62 @@ namespace PlateUpTool_Integration
                 PlateUpTool_Integration.TDbg("TryDecodePngCompleteState failed: " + ex.Message);
                 return null;
             }
+        }
+
+        /// <summary>
+        /// Read a design off this machine's clipboard and hand it back as the encoded state string that
+        /// can travel as plain text: a PNG on the clipboard first (tEXt chunk, then stego LSBs, which is
+        /// what survives Discord), otherwise the clipboard text (a PlateUpTool URL containing #state=, or
+        /// what looks like a raw encoded state).  Returns null and fills `error` with a message for the
+        /// player when there is nothing usable.
+        ///
+        /// Static and instance-free because a *client* runs it when importing into a remote host: the
+        /// picture/URL never crosses the network, only the state string it turns into (PUT_Net).  The
+        /// host runs the same helper for its own import, so there is one clipboard path to keep correct.
+        /// </summary>
+        internal static string BuildStateFromClipboard(out string error)
+        {
+            PUTState pngState = TryImportFromPngClipboard();
+            if (pngState != null)
+            {
+                // A PNG carries a full JSON state rather than the packed string, so pack it here: past
+                // this point a picture import and a text import are the same code path.  Everything the
+                // importer looks at (room size, walls/doors/hatches, cells, rotations, extra data, tabs)
+                // is part of the packed format, so nothing the import needs is lost.
+                try
+                {
+                    string packed = EncodeStateForUrl(pngState);
+                    PlateUpTool_Integration.TDbg("BuildStateFromClipboard: PNG gave " + pngState.roomWidth + "x" +
+                        pngState.roomHeight + ", " + pngState.gridCells.Count + " cells, " +
+                        pngState.walls.Count + " walls, " + packed.Length + " characters");
+                    error = null;
+                    return packed;
+                }
+                catch (Exception ex)
+                {
+                    PlateUpTool_Integration.TDbg("BuildStateFromClipboard: could not pack PNG state: " + ex.Message);
+                    error = "Failed to read the design from the clipboard picture - please report if unexpected";
+                    return null;
+                }
+            }
+
+            string clipboardText = (GUIUtility.systemCopyBuffer ?? "").Trim();
+            if (string.IsNullOrEmpty(clipboardText))
+            {
+                PlateUpTool_Integration.TDbg("BuildStateFromClipboard: clipboard holds neither a PNG nor text");
+                error = "Clipboard does not contain anything";
+                return null;
+            }
+
+            // Support both a full URL containing #state= and a raw encoded state: the caller decodes and
+            // reports the failure, so a wrong shape here just ends up as its "could not decode" message.
+            string encodedState = clipboardText;
+            int stateMarker = clipboardText.IndexOf("/#state=");
+            if (stateMarker >= 0) encodedState = clipboardText.Substring(stateMarker + 8);
+            PlateUpTool_Integration.TDbg("BuildStateFromClipboard: clipboard text, " + encodedState.Length + " characters");
+
+            error = null;
+            return encodedState;
         }
     }
 }
