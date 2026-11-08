@@ -35,11 +35,19 @@ namespace PlateUpTool_Integration
     // Host and single player never touch the wire: their requests go straight into PUT_Exporter and
     // the reply is acted on in process, so existing behaviour is unchanged.
     //
+    // Where both halves of that pipe come from: PUT_NetSystem.RegisterNetViewType (run from the mod's
+    // OnPostActivate, so on every machine) hands KitchenLib one tuple - our view type id, the marker
+    // component and this file's view class - through ViewUtils.RegisterView.  KitchenLib then does the
+    // rest on each side: its ViewCreator system keeps the marker entity asking for the view, and its
+    // LocalViewRouter.GetPrefab prefix answers "what object belongs to this view type" with an empty
+    // GameObject carrying PUT_NetView, which is what LocalViewRouter instantiates on every machine that
+    // has the mod and has been told the view exists (in practice: the host, plus its clients).
+    //
     // One-sided installs (the important safety part):
-    //   * host without the mod  - the view object below is only created by the host's mod, so a client
-    //     finds PUT_NetView.Active == null and gets a clear "the host needs PlateUpTool" message
-    //     instead of a silent failure.  Anything that nevertheless got sent is answered by the reply
-    //     timeout.
+    //   * host without the mod  - a client's view object only appears when the host has created the view
+    //     entity and broadcast CreateView, so a client finds PUT_NetView.Active == null and gets a clear
+    //     "the host needs PlateUpTool" message instead of a silent failure.  Anything that nevertheless
+    //     got sent is answered by the reply timeout.
     //   * client without the mod - nothing exists on that client.  The host's CreateView broadcast
     //     makes the vanilla client log "Failed to instantiate ..." inside LocalViewRouter.CreateNewView,
     //     which catches it: log noise only, and that player simply sees no buttons.
@@ -101,9 +109,16 @@ namespace PlateUpTool_Integration
         }
     }
 
-    /// The view object itself.  The host's PUT_NetSystem creates the entity, AddNewViews broadcasts
-    /// CreateView, and every machine that also has this mod instantiates this invisible GameObject -
-    /// which is what gives a client somewhere to put a request and somewhere to receive the answer.
+    /// The view object itself.  KitchenLib's ViewCreator keeps one entity asking for our view type on
+    /// every machine (registered by PUT_NetSystem.RegisterNetViewType below), the host's AddNewViews
+    /// turns that entity into a real ViewIdentifier and broadcasts CreateView, and every machine that
+    /// also has this mod instantiates this invisible GameObject - which is what gives a client somewhere
+    /// to put a request and somewhere to receive the answer.
+    ///
+    /// The GameObject we get instantiated is KitchenLib's own doing rather than ours: its
+    /// LocalViewRouter.GetPrefab prefix (KitchenLib.Patches.LocalViewRouter_Patch) answers a request for
+    /// any view type registered through ViewUtils.RegisterView with "a GameObject named after the view
+    /// component, with that component added".
     public class PUT_NetView : ResponsiveObjectView<PUT_ViewData, PUT_RequestData>
     {
         // DecorOnDemand's idiom (plan2 4.10): a menu cannot reach ECS systems, but it can reach this
@@ -112,19 +127,6 @@ namespace PlateUpTool_Integration
 
         // Requests waiting for LocalViewRouter.Update() to pick one up (the game sends one per frame).
         internal readonly Queue<PUT_RequestData> Outbox = new Queue<PUT_RequestData>();
-
-        /// Prefab builder handed to KitchenLib's AddViewType: called lazily, once, on whichever machine
-        /// first instantiates the view.  The template is parented under an inactive GameObject so it is
-        /// never visible, exactly like DecorOnDemand's "Hider" (plan2 4.3).
-        internal static GameObject BuildPrefab()
-        {
-            GameObject hider = new GameObject("PlateUpTool_NetHider");
-            hider.SetActive(false);
-            GameObject prefab = new GameObject("PlateUpTool_NetView");
-            prefab.AddComponent<PUT_NetView>();
-            prefab.transform.SetParent(hider.transform, false);
-            return prefab;
-        }
 
         public override void Initialise()
         {
@@ -166,9 +168,9 @@ namespace PlateUpTool_Integration
         }
     }
 
-    /// The marker component KitchenLib's ViewCreator keeps exactly one of (registered by
-    /// PlateUpTool_Integration.initNetView), and which PUT_NetSystem therefore uses to find its own view
-    /// entity and only that one.
+    /// The marker component KitchenLib's ViewCreator keeps exactly one of (it is the "singleton" half of
+    /// the ViewUtils.RegisterView call made by PUT_NetSystem.RegisterNetViewType), and which PUT_NetSystem
+    /// therefore uses to find its own view entity and only that one.
     [StructLayout(LayoutKind.Sequential, Size = 1)]
     internal struct PUT_NetViewTag : IComponentData, IModComponent
     {
@@ -181,9 +183,50 @@ namespace PlateUpTool_Integration
     {
         internal static PUT_NetSystem Instance;
 
-        // PlateUpTool_Integration.OnPostActivate has asked KitchenLib (ViewUtils.RegisterView) to keep
-        // one marker entity asking for our view.  KitchenLib's table is static, so it is asked once.
+        /// Our view type's id: the same mod-scoped number BaseMod.AddViewType used to mint - KitchenLib
+        /// hashing "MOD_ID:net" - only asked for directly, which is what lets ViewUtils.RegisterView stand
+        /// on its own.  Going through MOD_ID means it cannot land on a vanilla ViewType (the game's enum
+        /// stops at 70) or on another mod's view, and going through a constant string means the host and
+        /// every client independently work out the same number, which is the only way the host's
+        /// CreateView broadcast can find our view on a client that never saw the request.
+        internal static readonly ViewType NetViewId =
+            (ViewType)KitchenLib.Utils.StringUtils.GetInt32HashCode(PlateUpTool_Integration.MOD_ID + ":net");
+
+        // KitchenLib's registration table is static, and it is a Dictionary.Add, so a second call with the
+        // same id throws.  The mod can be activated more than once per session (two installs of it, a
+        // reload), hence the flag: the registration below is asked for once.
         internal static bool HaveNetViewType;
+
+        /// The entire KitchenLib side of the view, in one call.  ViewUtils.RegisterView records
+        /// (NetViewId, PUT_NetViewTag, PUT_NetView); KitchenLib's ViewCreator system then keeps exactly one
+        /// entity carrying the marker component with a CRequiresView for NetViewId (plus CDoNotPersist and
+        /// CPersistThroughSceneChanges, so it is still there after a scene change); and KitchenLib's own
+        /// LocalViewRouter.GetPrefab prefix builds the GameObject that the game instantiates for that id on
+        /// every machine with this mod.
+        ///
+        /// KitchenLib builds the prefab itself for everything in its table -  A view component is
+        /// enough: KitchenLib makes the GameObject and adds PUT_NetView to it, and the game requires a view
+        /// prefab to have an IObjectView component, which GenericObjectView (our base class) supplies.
+        ///
+        /// False means the view type was refused: nothing else can be done at activation time, and a client
+        /// asking for Export/Import then gets the "the host needs PlateUpTool" message rather than a crash.
+        internal static bool RegisterNetViewType()
+        {
+            if (HaveNetViewType) return true;
+            HaveNetViewType = true;
+
+            try
+            {
+                KitchenLib.Utils.ViewUtils.RegisterView(
+                    NetViewId, typeof(PUT_NetViewTag), typeof(PUT_NetView), ViewMode.Screen, Vector3.zero);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                PlateUpTool_Integration.TWarn("PUT_Net: KitchenLib would not take our view type: " + ex.Message);
+                return false;
+            }
+        }
 
         private EntityQuery _viewLinks;
         private ViewIdentifier _viewId;
