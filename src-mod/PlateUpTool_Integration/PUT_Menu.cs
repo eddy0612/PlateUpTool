@@ -18,9 +18,23 @@ namespace PlateUpTool_Integration
         internal static string ErrorMessage = null;
         public static PUT_Menu<T> _this = null;
 
+        // Called by the game every time this menu is entered (Kitchen.LocalMenuView.SetMenu calls Setup
+        // before putting a menu on screen), so it is the one point every visit passes through.
         public override void Setup(int player_id)
         {
             PlateUpTool_Integration.TDbg("Setting up menu...");
+
+            // ErrorMessage is static, so a notice written by a finished run ("Import finished", "Info
+            // written to player.log", a refusal from the host) outlives the visit it was written into and
+            // would be shown again as if it were the menu itself.  Only the "Back" button below clears
+            // it, and a player who leaves with Escape instead never presses that button: the game's
+            // PlayerPauseView closes the whole pause menu without tearing the menus still on its stack
+            // down, and neither KitchenLib nor our menu gets told the menu was closed.
+            //
+            // Dropping the leftover here means a fresh visit always opens on the main PlateUpTool page.
+            // Notices that arrive while this menu is open are unaffected: they go through showError,
+            // which rebuilds the menu in place and never calls Setup.
+            ErrorMessage = null;
             setupMenu();
         }
 
