@@ -1565,12 +1565,12 @@
     },
     {
         "OriginalFileName": "FlowerPot-221442949.png",
-        "Keep": false,
+        "Keep": true,
         "ID": 142,
-        "3DFilename": "",
-        "2DFilename": "",
-        "ItemDescription": "",
-        "Reason": "Cosmetic effect only",
+        "3DFilename": "FlowerPot-221442949.png",
+        "2DFilename": "2D_FlowerPot-221442949.png",
+        "ItemDescription": "Flower Pot",
+        "Reason": "",
         "GameID": 221442949,
         "MapGameId": -1
     },
