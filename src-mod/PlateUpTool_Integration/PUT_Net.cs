@@ -120,7 +120,32 @@ namespace PlateUpTool_Integration
         // that happens to match the first would silently never be sent.
         public bool IsChangedFrom(PUT_ViewData previous) { return true; }
 
-        public override string ToString() { return "PUT_ViewData " + Kind + " for " + RequesterId + ": " + Message; }
+        // ToString is what lands in the log (the client logs the whole reply it receives), and Message is
+        // a string the OTHER machine chose.  So the log gets a version this mod decides on: shortened, with
+        // anything a log reader would take for a line break or a control code turned into a space.  A host
+        // can still say something long, but it cannot write lines into another player's log file, and a
+        // 20000 character design does not spam the log.  The full Message is still used where it matters -
+        // BuildSafeUrl judges a state string, PUT_Menu sanitises text for the screen - only what gets
+        // printed is shortened.
+        public override string ToString() { return "PUT_ViewData " + Kind + " for " + RequesterId + ": " + ForLog(Message); }
+
+        private const int LogTextLimit = 200;
+
+        // A reply's Message in a shape that is short enough and flat enough to log.
+        private static string ForLog(string text)
+        {
+            if (text == null) return "(nothing)";
+
+            int take = text.Length < LogTextLimit ? text.Length : LogTextLimit;
+            System.Text.StringBuilder sb = new System.Text.StringBuilder(take + 32);
+            for (int i = 0; i < take; i++)
+            {
+                char c = text[i];
+                sb.Append(c >= ' ' && c != '\u007f' ? c : ' ');
+            }
+            if (text.Length > take) sb.Append("... (").Append(text.Length).Append(" characters in all)");
+            return sb.ToString();
+        }
     }
 
     /// client -> host request.  Travels as an IResponseData member of ResponseUpdateCommand.
@@ -801,6 +826,13 @@ namespace PlateUpTool_Integration
                 PlateUpTool_Integration.TWarn("PUT_Net client: too many packets from the host this second, dropping one.");
                 return;
             }
+
+            // Menu text is the only part of a reply that reaches this player's screen, so the length cap
+            // is applied at the door as well as inside PUT_Menu: nothing downstream has to stop and wonder
+            // how long a host decided to make it.  ReplyState is left whole on purpose - BuildSafeUrl is
+            // the one that decides whether it is a real design, and it has its own length limit there.
+            if (reply.Kind != PUT_Kind.ReplyState)
+                reply.Message = ClampText(reply.Message, MaxMessageLength);
 
             // The import gate is a broadcast about the host, not an answer to one player's request, so it
             // is taken out of the "is this one mine" test below - and ignored by the host, which hears its
