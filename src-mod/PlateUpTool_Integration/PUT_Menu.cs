@@ -5,7 +5,6 @@ using KitchenLib;
 using System;
 using System.Collections.Generic;   // List<bool> / List<string> for the host's "Import from clients" option
 using System.Runtime.Serialization;
-using System.Net;
 
 namespace PlateUpTool_Integration
 {

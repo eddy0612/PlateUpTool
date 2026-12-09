@@ -269,7 +269,28 @@ namespace PlateUpTool_Integration
             return Convert.FromBase64String(s);
         }
 
-        // --- Decoder matching encodeState in src/store/restaurant.js ---
+        // Sane ceilings for a decoded design, and why they are needed:
+        //   * the packed format's counts are 16-bit, and BitReader returns zeros once the bytes have run
+        //     out instead of saying so (see Read above), so a design can *claim* far more than it holds -
+        //     about 30 characters of state is enough to claim 65535 cells;
+        //   * an import then walks every one of them (matching, pairing, chairs, eviction), so a hostile
+        //     design that is well inside MaxStateLength can still cost the host seconds of work and a lot
+        //     of memory.
+        // The largest rooms in the game hold a few hundred cells, so these ceilings are generous.
+        internal const int MaxDecodeCells  = 4096;
+        internal const int MaxDecodeWalls  = 4096;
+        internal const int MaxDecodeTabs   = 32;   // tab ids travel as a bitmask, so more than 32 cannot work
+        internal const int MaxDecodeLabels = 255;  // the label count travels in a single byte
+        internal const int MaxRoomSide     = 255;  // room width and height each travel in a single header byte
+
+        /// Decode a design string.  The string is somebody else's input - another player's game, or a
+        /// picture that landed on this machine's clipboard from Discord or a browser - so every number it
+        /// carries is checked before it is used: the room size is used as a divisor further down, the grid
+        /// indices are checked against the room, declared counts are capped, and every loop stops as soon
+        /// as the bytes run out rather than inventing entries from nothing.  A design that fails any of
+        /// this returns null, which is the "could not read the design" message the callers already have.
+        /// The format itself is unchanged: this is still the decoder matching encodeState in
+        /// src/store/restaurant.js, just with the numbers it reads looked at before they are used.
         public static PUTState DecodeStateFromUrl(string encoded) {
             var bytes = Base64UrlDecode(encoded);
             var r     = new BitReader(bytes);
@@ -294,6 +315,38 @@ namespace PlateUpTool_Integration
             bool customTabs     = (flags & 1) != 0;
             int applianceIdBits = urlVersion == 1 ? 32 : 9;
 
+            // The header is checked before anything uses it.  roomWidth in particular is a divisor in the
+            // cell loop below, so a zero there is a DivideByZeroException waiting to happen rather than a
+            // strange room.  The bit widths are capped to something a real room needs (a 255x255 grid
+            // needs 16), because they come from the same untrusted bytes and are read that many bits per
+            // cell otherwise.
+            if (roomWidth <= 0 || roomHeight <= 0)
+            {
+                PlateUpTool_Integration.TWarn("PUT_Exporter: refusing a design with a " +
+                    roomWidth + "x" + roomHeight + " room size.");
+                return null;
+            }
+            if (xyIdxBits < 1 || xyIdxBits > 24 || xBits < 1 || xBits > 24 || yBits < 1 || yBits > 24)
+            {
+                PlateUpTool_Integration.TWarn("PUT_Exporter: refusing a design with unusable bit widths (" +
+                    xyIdxBits + "/" + xBits + "/" + yBits + ").");
+                return null;
+            }
+            if (cellCount > MaxDecodeCells || wallCount > MaxDecodeWalls)
+            {
+                PlateUpTool_Integration.TWarn("PUT_Exporter: refusing a design claiming " + cellCount +
+                    " cells and " + wallCount + " walls.");
+                return null;
+            }
+            // Only versions this mod knows how to read.  An unknown version is reported rather than
+            // quietly decoded the wrong way round.
+            if (urlVersion != 0 && urlVersion != 1)
+            {
+                PlateUpTool_Integration.TWarn("PUT_Exporter: design is URL format version " + urlVersion +
+                    ", which this PlateUpTool cannot read.");
+                return null;
+            }
+
             state.roomWidth  = roomWidth;
             state.roomHeight = roomHeight;
             state.URLVersion = urlVersion;
@@ -301,15 +354,22 @@ namespace PlateUpTool_Integration
             // Tabs
             List<PUTTab> tabs;
             if (customTabs) {
+                // Tab ids are a bitmask on every cell, so a design claiming more than 32 of them is not a
+                // design this format can express.  The loop also stops when the bytes run out.
                 int tabCount = r.Read(8);
+                if (tabCount > MaxDecodeTabs)
+                {
+                    PlateUpTool_Integration.TWarn("PUT_Exporter: refusing a design claiming " + tabCount + " tabs.");
+                    return null;
+                }
                 tabs = new List<PUTTab>();
-                for (int i = 0; i < tabCount; i++) {
+                for (int i = 0; i < tabCount && !r.IsEOF; i++) {
                     int idLen = r.Read(8);
                     var idChars = new char[idLen];
-                    for (int j = 0; j < idLen; j++) idChars[j] = (char)r.Read(8);
+                    for (int j = 0; j < idLen && !r.IsEOF; j++) idChars[j] = (char)r.Read(8);
                     int labelLen = r.Read(8);
                     var labelChars = new char[labelLen];
-                    for (int j = 0; j < labelLen; j++) labelChars[j] = (char)r.Read(8);
+                    for (int j = 0; j < labelLen && !r.IsEOF; j++) labelChars[j] = (char)r.Read(8);
                     tabs.Add(new PUTTab(new string(idChars), new string(labelChars)));
                 }
             } else {
@@ -319,8 +379,18 @@ namespace PlateUpTool_Integration
 
             // Cells
             state.gridCells = new List<PUTGridCell>();
-            for (int ci = 0; ci < cellCount; ci++) {
+            // !r.IsEOF is the important part: past the end of the payload the bit reader hands back zeros
+            // rather than an error, so without it the loop below would happily invent thousands of cells.
+            for (int ci = 0; ci < cellCount && !r.IsEOF; ci++) {
                 int xyIdx = r.Read(xyIdxBits);
+                // A cell that does not point at a real square of this room is a malformed design, and
+                // refusing it here is what keeps the import's own maths (and its pairing lists) bounded.
+                if (xyIdx < 0 || xyIdx >= roomWidth * roomHeight)
+                {
+                    PlateUpTool_Integration.TWarn("PUT_Exporter: refusing a design that points at cell " + xyIdx +
+                        " of a " + roomWidth + "x" + roomHeight + " room.");
+                    return null;
+                }
                 int x = xyIdx % roomWidth;
                 int y = xyIdx / roomWidth;
                 int appId = r.Read(applianceIdBits); // 32-bit read preserves two's-complement sign
@@ -335,9 +405,18 @@ namespace PlateUpTool_Integration
 
             // Walls
             state.walls = new Dictionary<string,string>();
-            for (int wi = 0; wi < wallCount; wi++) {
+            for (int wi = 0; wi < wallCount && !r.IsEOF; wi++) {
                 int wx = r.Read(xBits);
                 int wy = r.Read(yBits);
+                // One square past the last row/column is allowed on purpose: horizontal walls are stored
+                // on the line *after* the row they border (see AddWall in the export), so a real design
+                // legitimately has wy == roomHeight.  Anything further out is not a wall of this room.
+                if (wx < 0 || wx > roomWidth || wy < 0 || wy > roomHeight)
+                {
+                    PlateUpTool_Integration.TWarn("PUT_Exporter: refusing a design with a wall at (" + wx + "," + wy +
+                        ") outside a " + roomWidth + "x" + roomHeight + " room.");
+                    return null;
+                }
                 string orient = r.Read(1) == 1 ? "v" : "h";
                 int code = r.Read(2);
                 string type = code == 2 ? "hatch" : code == 3 ? "door" : "wall";
@@ -346,18 +425,18 @@ namespace PlateUpTool_Integration
 
             // Labels
             state.labels = new List<PUTLabel>();
-            int labelCount = r.Read(8);
-            for (int li = 0; li < labelCount; li++) {
+            int labelCount = r.Read(8);   // 8 bits, so at most 255 even in a hostile design
+            for (int li = 0; li < labelCount && !r.IsEOF; li++) {
                 int lx2 = r.Read(8); int ly2 = r.Read(8);
                 int textLen = r.Read(8);
                 var textBytes = new byte[textLen];
-                for (int i = 0; i < textLen; i++) textBytes[i] = (byte)r.Read(8);
+                for (int i = 0; i < textLen && !r.IsEOF; i++) textBytes[i] = (byte)r.Read(8);
                 int lflags = r.Read(8);
                 string anchorIid = null; int? anchorX = null, anchorY = null;
                 if ((lflags & 1) != 0) {
                     int iidLen = r.Read(8);
                     var iidBytes = new byte[iidLen];
-                    for (int i = 0; i < iidLen; i++) iidBytes[i] = (byte)r.Read(8);
+                    for (int i = 0; i < iidLen && !r.IsEOF; i++) iidBytes[i] = (byte)r.Read(8);
                     anchorIid = Encoding.UTF8.GetString(iidBytes);
                 }
                 if ((lflags & 2) != 0) { anchorX = r.Read(8); anchorY = r.Read(8); }
@@ -377,7 +456,7 @@ namespace PlateUpTool_Integration
                         int cellIdx = idxLo | (idxHi << 8);
                         int itemCount = r.Read(8);
                         var items = new List<int>();
-                        for (int ii = 0; ii < itemCount; ii++)
+                        for (int ii = 0; ii < itemCount && !r.IsEOF; ii++)
                             items.Add(r.Read(32));
                         if (cellIdx < state.gridCells.Count)
                             state.gridCells[cellIdx].additionalData = items;
@@ -1039,6 +1118,22 @@ namespace PlateUpTool_Integration
                 }
             }
             string urlState = EncodeStateForUrl(exportState);
+
+            // A design bigger than the pipe can carry is refused here, on the machine that made it,
+            // instead of being shipped off for every other machine to reject.  The LENGTH is what goes in
+            // the log and the message: a state string that huge is exactly the thing the log file should
+            // not be filled with.
+            if (urlState.Length > PUT_Net.MaxStateLength)
+            {
+                PlateUpTool_Integration.TWarn("Export finished, but the design encoded to " + urlState.Length +
+                    " characters, which is more than this mod passes around (" + PUT_Net.MaxStateLength +
+                    "), so nothing was sent or opened.");
+                PUT_Net.NotifyRequester("That design is too large to open in PlateUpTool (" + urlState.Length +
+                    " characters, limit " + PUT_Net.MaxStateLength + ").");
+                FinishRequest();
+                return;
+            }
+
             PlateUpTool_Integration.TDbg("Finished, state for my app: " + urlState);
 
             // Hand the finished design to PUT_Net: on the host / single player it builds the URL and opens
@@ -2212,6 +2307,11 @@ namespace PlateUpTool_Integration
             return RotationToOrientation(rotation).ToRotation();
         }
 
+        // The highest extraData value this mod will write into a CVariableProvider.  The export only ever
+        // produces ice cream flavours (0=Vanilla, 1=Chocolate, 2=Strawberry), so a bigger number is either
+        // some other kind of variable we do not know how to set, or a number that arrived broken.
+        private const int MaxVariableValue = 2;
+
         // Correct the rotation and attributes of an entity to match the imported cell.
         private void FixUpAppliance(Entity entity, PUTGridCell target)
         {
@@ -2245,19 +2345,59 @@ namespace PlateUpTool_Integration
             // Fix grabber direction — extraData contains the Orientation to use
             else if (base.EntityManager.HasComponent<CConveyPushRotatable>(entity))
             {
-                var grabber = base.EntityManager.GetComponentData<CConveyPushRotatable>(entity);
-                grabber.Target = (Orientation)target.extraData;
-                base.EntityManager.SetComponentData(entity, grabber);
-                PlateUpTool_Integration.TDbg("FixUp entity " + entity + ": grabber target set to " + grabber.Target);
+                // extraData arrives from a state string, which may have been typed by hand or mangled
+                // on the way, so it is checked before it is handed to the game: Orientation is a
+                // four-value enum and an out-of-range number here would give the grabber a target the
+                // game has never seen.  A number we do not recognise leaves the grabber pointing the
+                // way it already did.
+                Orientation dir;
+                if (IsLegalOrientation(target.extraData, out dir))
+                {
+                    var grabber = base.EntityManager.GetComponentData<CConveyPushRotatable>(entity);
+                    grabber.Target = dir;
+                    base.EntityManager.SetComponentData(entity, grabber);
+                    PlateUpTool_Integration.TDbg("FixUp entity " + entity + ": grabber target set to " + grabber.Target);
+                }
+                else
+                {
+                    PlateUpTool_Integration.TDbg("FixUp entity " + entity + ": ignoring grabber target " + target.extraData
+                        + " (not one of Up/Right/Down/Left), leaving it as it was");
+                }
             }
 
             // Fix ice cream flavour — 0=Vanilla, 1=Chocolate, 2=Strawberry (mirrors ScanGameGrid read)
             else if (base.EntityManager.HasComponent<CVariableProvider>(entity))
             {
-                var provider = base.EntityManager.GetComponentData<CVariableProvider>(entity);
-                provider.Current = target.extraData;
-                base.EntityManager.SetComponentData(entity, provider);
-                PlateUpTool_Integration.TDbg("FixUp entity " + entity + ": variable provider set to " + target.extraData);
+                // Same story as the grabber above: a value straight off the wire could be any 32-bit
+                // number, and this one decides what the machine hands out.  Only the handful of values
+                // the export itself produces are written; anything else leaves the game's own setting
+                // alone.
+                if (target.extraData >= 0 && target.extraData <= MaxVariableValue)
+                {
+                    var provider = base.EntityManager.GetComponentData<CVariableProvider>(entity);
+                    provider.Current = target.extraData;
+                    base.EntityManager.SetComponentData(entity, provider);
+                    PlateUpTool_Integration.TDbg("FixUp entity " + entity + ": variable provider set to " + target.extraData);
+                }
+                else
+                {
+                    PlateUpTool_Integration.TDbg("FixUp entity " + entity + ": ignoring variable provider value "
+                        + target.extraData + " (expected 0 to " + MaxVariableValue + "), leaving it as it was");
+                }
+            }
+        }
+
+        // The four directions the game's Orientation enum knows about, used to vet an imported extraData
+        // number before it is cast into that enum.  False means "do not write anything".
+        private static bool IsLegalOrientation(int value, out Orientation orientation)
+        {
+            switch (value)
+            {
+                case (int)Orientation.Up:    orientation = Orientation.Up;    return true;
+                case (int)Orientation.Right: orientation = Orientation.Right; return true;
+                case (int)Orientation.Down:  orientation = Orientation.Down;  return true;
+                case (int)Orientation.Left:  orientation = Orientation.Left;  return true;
+                default: orientation = Orientation.Up; return false;
             }
         }
 
