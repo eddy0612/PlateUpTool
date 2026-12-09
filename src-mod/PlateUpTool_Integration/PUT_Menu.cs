@@ -45,16 +45,19 @@ namespace PlateUpTool_Integration
             if (ErrorMessage == null) {
                 New<SpacerElement>();
                 New<SpacerElement>();
+                // The three sites PlateUpTool knows how to open.  Which one a player picks never travels
+                // to the host: it is a number in this player's own request, and the request's answer is the
+                // DESIGN, not a link - each machine builds its own URL from this number (PUT_Exporter.BuildSafeUrl).
                 AddButton("Open design in PlateUpTool", delegate {
-                    ExportToPUT(1);
+                    ExportToPUT(PUT_Exporter.OptionPublic);
                 });
                 if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ENABLE_DEBUG")))
                 {
                     AddButton("Open design in PlateUpTool (localhost)", delegate {
-                        ExportToPUT(2);
+                        ExportToPUT(PUT_Exporter.OptionLocalhost);
                     });
                     AddButton("Open design in PlateUpTool (dev)", delegate {
-                        ExportToPUT(3);
+                        ExportToPUT(PUT_Exporter.OptionDev);
                     });
                 }
                 AddButton("Import design from clipboard", delegate {
@@ -143,7 +146,8 @@ namespace PlateUpTool_Integration
             try
             {
                 // Host / single player: the export runs here and the browser opens here, as always.
-                // Client: the request goes to the host, which sends the finished URL back and we open it.
+                // Client: the request goes to the host, which answers with the design itself; this machine
+                // turns that into a URL for the option picked above and opens it locally.
                 PUT_Net.RequestExport(option);
                 PlateUpTool_Integration.TDbg("Export requested.");
             }
@@ -196,9 +200,15 @@ namespace PlateUpTool_Integration
         /// Print into whichever PlateUpTool menu is open right now.  Null-safe because most of what gets
         /// said happens on the host in answer to a client's request, when nobody's menu is open there;
         /// in that case it goes to the log instead, and PUT_Net forwards it to the client that asked.
+        ///
+        /// Everything shown here goes through SanitiseForDisplay first.  Most of it is text this mod wrote
+        /// itself, but a reply notice is a string the HOST chose, and a menu is a place a player believes
+        /// what they read: shortening it and stripping markup means it can only ever be plain words, never
+        /// a wall of them and never something styled to look like part of the game.
         internal static void ShowMessage(string message)
         {
-            if (message == null) return;
+            message = SanitiseForDisplay(message);
+            if (message == null) return;   // nothing readable in it (or nothing to say)
             PUT_Menu<MenuAction> menu = PUT_Menu<MenuAction>._this;
             if (menu == null)
             {
@@ -213,6 +223,37 @@ namespace PlateUpTool_Integration
             {
                 PlateUpTool_Integration.TWarn("Could not show a menu message (" + ex.Message + "): " + message);
             }
+        }
+
+        /// Make a string safe to put on screen: plain words, one line, and short.
+        ///
+        /// What comes off the wire is somebody else's text, and a menu is a place a player believes what
+        /// they read, so three things are removed:
+        ///   * '<' and '>' - the menu draws its labels through TextMeshPro, which reads <b>, <size=9000>,
+        ///     <font=...> and so on as markup.  A message from another machine should never be able to
+        ///     restyle the panel or impersonate another part of the game.
+        ///   * control characters (tabs, newlines, zero bytes and friends) - they are how a message becomes
+        ///     a wall, and nothing this mod says out loud needs them.
+        ///   * everything past MaxMenuTextLength, so a hostile peer cannot fill the panel with a novel.
+        ///
+        /// Returns null when nothing readable is left, which ShowMessage treats as "say nothing".
+        internal static string SanitiseForDisplay(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+
+            System.Text.StringBuilder sb = new System.Text.StringBuilder(text.Length);
+            foreach (char c in text)
+            {
+                if (c == '<' || c == '>' || c == '\0') continue;   // markup and invisible padding
+                else if (char.IsControl(c)) sb.Append(' ');        // tabs / newlines as a plain space
+                else sb.Append(c);
+            }
+
+            string clean = sb.ToString().Trim();
+            if (clean.Length == 0) return null;
+            if (clean.Length > PUT_Net.MaxMenuTextLength)
+                clean = clean.Substring(0, PUT_Net.MaxMenuTextLength) + "...";
+            return clean;
         }
     }
 }

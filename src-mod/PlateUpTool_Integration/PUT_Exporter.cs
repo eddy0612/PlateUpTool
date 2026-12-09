@@ -394,7 +394,19 @@ namespace PlateUpTool_Integration
         // internal, not private: PUT_Net (the client<->host pipe) has to reach the one instance that
         // belongs to the running world, and has to say which export site the URL is for.
         internal static PUT_Exporter _instance;
-        internal static int ExportOption = 1;
+        internal static int ExportOption = OptionPublic;
+
+        // The three export sites this mod knows about, and the only values ExportOption is ever allowed
+        // to hold.  Numbers rather than strings so a request from another machine can name one of them,
+        // and so BuildSafeUrl can refuse anything that is not one of them.
+        internal const int OptionPublic   = 1;   // the public GitHub Pages site
+        internal const int OptionLocalhost = 2;  // a localhost dev server (debug builds only)
+        internal const int OptionDev      = 3;   // the /dev/ build of the public site
+
+        internal static bool IsKnownOption(int option)
+        {
+            return option == OptionPublic || option == OptionLocalhost || option == OptionDev;
+        }
 
         // ---- who asked (PUT_Net) -------------------------------------------------------------
         // Everything below is single-flight, exactly like the existing ExportOption / ImportStage
@@ -404,40 +416,155 @@ namespace PlateUpTool_Integration
         // means "do not send anything anywhere, just do it here".
         internal static int ActiveRequesterId = 0;
 
+        // The number the client put in the request we are working on, echoed back in every reply about it
+        // (see PUT_Net.HandleReply).  0 while nothing is in flight, which no client request can ever match
+        // because PUT_Net.Send hands out numbers at least 1.
+        internal static int ActiveReplyToken = 0;
+
         // Import state a client sent us, for the import that is about to run.  Null for a host-local
         // import (which reads this machine's clipboard instead) and once it has been consumed.
         internal static string PendingImportState = null;
 
-        /// Entry point used by the menu (requesterId 0) and by PUT_NetSystem on the host.
-        internal static void RequestExport(int option, int requesterId)
+        // ---- one request at a time (PUT_NetSystem asks IsBusy before starting another) -------
+        // An export walks the room over several frames and an import runs as a stage machine, so "busy"
+        // lasts longer than the call that asked for it.  Without this a client's request could steal an
+        // export the host started for itself - the host's own design landing on the client's screen and
+        // the host's button silently doing nothing.
+        private static bool RequestInProgress = false;
+        private static float RequestStartedAt = 0f;
+
+        // If a request ever ends without reaching FinishRequest (an export interrupted by leaving the
+        // kitchen, say) this is how long we hold everybody else out before assuming the worst and clearing
+        // it ourselves, so the mod cannot lock itself up.
+        private const float RequestStallSeconds = 20f;
+
+        /// True while an export or import is still running.  Self-healing: a request that has been "in
+        /// progress" for longer than any real one takes is treated as finished.
+        internal static bool IsBusy()
         {
+            if (!RequestInProgress) return false;
+            if (UnityEngine.Time.realtimeSinceStartup - RequestStartedAt >= RequestStallSeconds)
+            {
+                PlateUpTool_Integration.TWarn("PUT_Exporter: a request has been running for over " +
+                    RequestStallSeconds + "s - treating it as finished.");
+                // An import runs as a stage machine, so a stalled one is also holding ImportStage open,
+                // which would block every later import as well.  Put both back to idle.
+                ImportStage = STAGE0_IDLE;
+                FinishRequest();
+                return false;
+            }
+            return true;
+        }
+
+        private static void MarkBusy()
+        {
+            RequestInProgress = true;
+            RequestStartedAt = UnityEngine.Time.realtimeSinceStartup;
+        }
+
+        /// Entry point used by the menu (requesterId 0) and by PUT_NetSystem on the host.
+        /// replyToken is the number the client wants echoed back; 0 means "this machine asked itself".
+        internal static void RequestExport(int option, int requesterId, int replyToken)
+        {
+            if (!IsKnownOption(option)) option = OptionPublic;
+            if (IsBusy()) { SayBusy(); return; }
+
+            MarkBusy();
             ActiveRequesterId = requesterId;
-            if (_instance == null) { PUT_Menu.ShowMessage("PlateUpTool is not ready yet."); return; }
+            ActiveReplyToken = replyToken;
+            if (_instance == null) { NotReady(); FinishRequest(); return; }
             _instance.ExportDesign(option);
         }
 
         /// state == null means "read this machine's clipboard", which is what a host does for itself.
-        internal static void RequestImport(string state, int requesterId)
+        internal static void RequestImport(string state, int requesterId, int replyToken)
         {
+            if (IsBusy()) { SayBusy(); return; }
+
+            MarkBusy();
             ActiveRequesterId = requesterId;
+            ActiveReplyToken = replyToken;
             PendingImportState = state;
-            if (_instance == null) { PUT_Menu.ShowMessage("PlateUpTool is not ready yet."); return; }
+            if (_instance == null) { NotReady(); FinishRequest(); return; }
             _instance.ImportDesign();
         }
 
+        /// The host's diagnostic dump.  It shares the "who asked" statics above with exports and imports,
+        /// so it waits its turn as well: a dump started on the host while a client's export was still
+        /// running would blank those statics mid-export and the finished design would open in the host's
+        /// own browser instead of the client's.
         internal static void RequestDump()
         {
-            ActiveRequesterId = 0;
+            if (IsBusy()) { SayBusy(); return; }
+            ActiveRequesterId = 0;      // a dump answers nobody but this machine
+            ActiveReplyToken = 0;
             if (_instance == null) { PUT_Menu.ShowMessage("PlateUpTool is not ready yet."); return; }
             _instance.DumpDataDesign();
         }
 
+        private static void NotReady() { PUT_Menu.ShowMessage("PlateUpTool is not ready yet."); }
+        private static void SayBusy() { PUT_Menu.ShowMessage("Still working on the last design - please try again in a moment."); }
+
         /// The site a finished state is opened at (the same three options the menu has always offered).
-        internal static string BuildUrl(string stateString, int option)
+        /// Private: nothing outside this class should build a URL by hand any more - use BuildSafeUrl.
+        private static string BuildUrl(string stateString, int option)
         {
-            if (option == 2) return "http://localhost:5173/#state=" + stateString;
-            if (option == 3) return "https://eddy0612.github.io/PlateUpTool/dev/#state=" + stateString;
+            if (option == OptionLocalhost) return "http://localhost:5173/#state=" + stateString;
+            if (option == OptionDev) return "https://eddy0612.github.io/PlateUpTool/dev/#state=" + stateString;
             return "https://eddy0612.github.io/PlateUpTool/#state=" + stateString;
+        }
+
+        /// The start of each allowed URL, in option order.  Used to double check the string BuildUrl made.
+        private static string UrlPrefix(int option)
+        {
+            if (option == OptionLocalhost) return "http://localhost:5173/#state=";
+            if (option == OptionDev) return "https://eddy0612.github.io/PlateUpTool/dev/#state=";
+            return "https://eddy0612.github.io/PlateUpTool/#state=";
+        }
+
+        /// Is this string a PlateUpTool state, and nothing else?
+        ///
+        /// The state is base64url, so it can only ever hold letters, digits, '-' and '_'.  Checking that
+        /// (and the length) is what makes the URL safe to hand to a browser: with those characters only, a
+        /// state can no longer carry a second path segment, a query, another '#', a space or a scheme, so
+        /// the URL below is exactly the three sites above with a design glued on the end.
+        internal static bool IsSafeStateString(string state)
+        {
+            if (string.IsNullOrEmpty(state)) return false;
+            if (state.Length > PUT_Net.MaxStateLength) return false;
+
+            for (int i = 0; i < state.Length; i++)
+            {
+                char c = state[i];
+                bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                          || c == '-' || c == '_';
+                if (!ok) return false;
+            }
+            return true;
+        }
+
+        /// The only way this mod builds a URL, and the only URL it will open: a fixed prefix chosen by a
+        /// known option, plus a state that has been checked character by character.  Returns null when
+        /// either is wrong, so the caller opens nothing rather than something it did not write itself.
+        ///
+        /// This is what makes the host->client export safe: the host sends the state string and every
+        /// machine decides for itself which of these three sites to open.
+        internal static string BuildSafeUrl(string state, int option)
+        {
+            if (!IsKnownOption(option)) return null;
+            if (!IsSafeStateString(state)) return null;
+
+            string url = BuildUrl(state, option);
+
+            // Belt and braces: the checks above already guarantee this, so failing here means the prefix
+            // table and the builder have somehow drifted apart - worth refusing outright if they ever do.
+            // The only thing that can follow a prefix is the state, and IsSafeStateString has already said
+            // what that may contain, so the result cannot be any URL but these three.
+            string prefix = UrlPrefix(option);
+            if (!url.StartsWith(prefix)) return null;
+            if (url.Length != prefix.Length + state.Length) return null;
+
+            return url;
         }
 
         /// A request has finished (successfully or not): forget who asked and any state they sent, so a
@@ -445,6 +572,8 @@ namespace PlateUpTool_Integration
         private static void FinishRequest()
         {
             ActiveRequesterId = 0;
+            ActiveReplyToken = 0;
+            RequestInProgress = false;
             PendingImportState = null;
         }
 
@@ -912,10 +1041,11 @@ namespace PlateUpTool_Integration
             string urlState = EncodeStateForUrl(exportState);
             PlateUpTool_Integration.TDbg("Finished, state for my app: " + urlState);
 
-            // Hand the finished URL to PUT_Net: on the host / single player that opens the browser here
-            // exactly as before; for a request that came from a client it is sent back as a string and
-            // that machine opens it (the host must not open somebody else's browser).
-            PUT_Net.ReplyUrl(BuildUrl(urlState, ExportOption));
+            // Hand the finished design to PUT_Net: on the host / single player it builds the URL and opens
+            // the browser here, exactly as before; for a request that came from a client only the state
+            // string goes back and that machine builds its own URL (a host must not choose what a client's
+            // browser opens, so it no longer sends one).
+            PUT_Net.ReplyExport(urlState);
             FinishRequest();
         }
 
