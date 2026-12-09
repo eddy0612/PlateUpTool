@@ -9,7 +9,10 @@ namespace PlateUpTool_Integration
         // ========= Constants ===========
         public const string MOD_ID = "com.eddy0612.plateuptool";
         public const string MOD_NAME = "PlateUpTool";
-        public const string MOD_VERSION = "1.0.0";
+        // 1.1.0: the client<->host protocol changed (version 3) - an export reply now carries the design
+        // rather than a URL, and every reply has to answer a request carrying a matching token.  Host and
+        // client have to be on the same version, which is what PUT_Net's protocol check reports.
+        public const string MOD_VERSION = "1.1.0";
 
         // ========= Class wide variables ===========
         internal static KitchenLib.Logging.KitchenLogger Logger;
