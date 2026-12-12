@@ -160,10 +160,14 @@
         <div class="inventory-panel">
         <div class="inventory-header">
           <span class="inventory-title">Inventory</span>
+          <span v-if="trackOwnedItems" class="inventory-filter" role="group" aria-label="Filter inventory">
+            <button :class="['inventory-filter-btn', { active: invFilter === 'all' }]" @click="invFilter = 'all'">All</button>
+            <button :class="['inventory-filter-btn', { active: invFilter === 'missing' }]" @click="invFilter = 'missing'">Missing</button>
+          </span>
           <span class="inventory-total-badge">{{ inventoryTotal }} items</span>
         </div>
         <div class="inventory-list">
-          <div v-for="item in inventoryList" :key="item.id" class="inventory-row">
+          <div v-for="item in filteredInventoryList" :key="item.id" :class="['inventory-row', { 'inventory-row--missing': trackOwnedItems && item.missing > 0 }]">
             <div v-if="showInventoryIcons" class="inventory-icon">
               <canvas v-if="isImageIcon(item.icon)" :data-icon="item.icon" class="inv-canvas"></canvas>
               <span v-else class="inventory-icon-emoji">{{ item.icon }}</span>
@@ -171,10 +175,22 @@
             <span v-if="showInventoryIcons" class="inventory-count-badge">{{ item.count }}</span>
             <span v-else class="inventory-count-text">{{ item.count }}</span>
             <span class="inventory-multiply">×</span>
-            <span class="inventory-name">{{ item.label }}</span>
+            <span v-if="trackOwnedItems" class="inventory-info">
+              <span class="inventory-name">{{ item.label }}</span>
+              <span class="inventory-sub">
+                <span v-if="item.missing > 0" class="inventory-missing-tag">{{ item.missing }} missing</span>
+                <span class="inventory-actions">
+                  <button class="inventory-action" title="Mark all owned" @click="setItemOwned(item.id, 'all')">&#10003;</button>
+                  <button class="inventory-action" title="Mark one more owned" @click="setItemOwned(item.id, 'more')">+</button>
+                  <button class="inventory-action" title="Mark one less owned" @click="setItemOwned(item.id, 'less')">&#8722;</button>
+                  <button class="inventory-action" title="Mark none owned" @click="setItemOwned(item.id, 'none')">&#10005;</button>
+                </span>
+              </span>
+            </span>
+            <span v-else class="inventory-name">{{ item.label }}</span>
           </div>
-          <div v-if="inventoryList.length === 0" class="inventory-empty">
-            No appliances placed yet
+          <div v-if="filteredInventoryList.length === 0" class="inventory-empty">
+            {{ trackOwnedItems && inventoryList.length > 0 ? 'Nothing missing — you own it all!' : 'No appliances placed yet' }}
           </div>
         </div>
       </div>
@@ -410,6 +426,10 @@
         <div class="bb-inv-dialog" role="dialog" aria-modal="true" aria-label="Inventory" @click.stop>
           <div class="bb-inv-header">
             <span class="bb-inv-title">Inventory</span>
+            <span v-if="trackOwnedItems" class="inventory-filter bb-inv-filter" role="group" aria-label="Filter inventory">
+              <button :class="['inventory-filter-btn', { active: invFilter === 'all' }]" @click="invFilter = 'all'">All</button>
+              <button :class="['inventory-filter-btn', { active: invFilter === 'missing' }]" @click="invFilter = 'missing'">Missing</button>
+            </span>
             <span class="bb-inv-total-badge">{{ inventoryTotal }} items</span>
             <button class="bb-inv-close" @click="closeBbInventory" aria-label="Close">&#10005;</button>
           </div>
@@ -418,7 +438,7 @@
               <span style="display:inline-block;transform:rotate(-90deg)">&#8250;</span>
             </button>
             <div class="bb-inv-list" ref="bbInvListEl" @scroll="updateInvScrollChevrons">
-              <div v-for="item in inventoryList" :key="item.id" class="inventory-row">
+              <div v-for="item in filteredInventoryList" :key="item.id" :class="['inventory-row', { 'inventory-row--missing': trackOwnedItems && item.missing > 0 }]">
                 <div v-if="showInventoryIcons" class="inventory-icon">
                   <canvas v-if="isImageIcon(item.icon)" :data-icon="item.icon" class="inv-canvas"></canvas>
                   <span v-else class="inventory-icon-emoji">{{ item.icon }}</span>
@@ -426,10 +446,22 @@
                 <span v-if="showInventoryIcons" class="inventory-count-badge">{{ item.count }}</span>
                 <span v-else class="inventory-count-text">{{ item.count }}</span>
                 <span class="inventory-multiply">&#215;</span>
-                <span class="inventory-name">{{ item.label }}</span>
+                <span v-if="trackOwnedItems" class="inventory-info">
+                  <span class="inventory-name">{{ item.label }}</span>
+                  <span class="inventory-sub">
+                    <span v-if="item.missing > 0" class="inventory-missing-tag">{{ item.missing }} missing</span>
+                    <span class="inventory-actions">
+                      <button class="inventory-action" title="Mark all owned" @click="setItemOwned(item.id, 'all')">&#10003;</button>
+                      <button class="inventory-action" title="Mark one more owned" @click="setItemOwned(item.id, 'more')">+</button>
+                      <button class="inventory-action" title="Mark one less owned" @click="setItemOwned(item.id, 'less')">&#8722;</button>
+                      <button class="inventory-action" title="Mark none owned" @click="setItemOwned(item.id, 'none')">&#10005;</button>
+                    </span>
+                  </span>
+                </span>
+                <span v-else class="inventory-name">{{ item.label }}</span>
               </div>
-              <div v-if="inventoryList.length === 0" class="inventory-empty">
-                No appliances placed yet
+              <div v-if="filteredInventoryList.length === 0" class="inventory-empty">
+                {{ trackOwnedItems && inventoryList.length > 0 ? 'Nothing missing — you own it all!' : 'No appliances placed yet' }}
               </div>
             </div>
             <button v-if="bbInvCanScrollDown" class="bb-inv-chevron bb-inv-chevron-down" @click="scrollInvList(160)" aria-label="Scroll down">
@@ -471,6 +503,7 @@ import { useAppliancePalette } from '../composables/useAppliancePalette'
 import { getRawAppliances } from '../appliancePalette'
 import { useGrid, convertCellsToGameId, canonicalizeV1Cells, enableSessionModsForCells, supportsTeleporterLines } from '../composables/useGrid'
 import { useTouchDebug } from '../composables/useTouchDebug'
+import { trackOwnedItems } from '../composables/useOwnedTracking'
 import { readPngText, writePngText, writeStegoText, readStegoFromBytes, dataUrlToBytes, bytesToDataUrl, downloadDataUrl, readFileAsBytes, writePngDpi } from '../composables/usePngMetadata'
 import { alert, confirm, toast } from '../utils/ui'
 
@@ -643,20 +676,50 @@ export default {
       const counts = {}
       for (const { cell } of flatGrid.value) {
         if (cell?.applianceId) {
-          counts[cell.applianceId] = (counts[cell.applianceId] || 0) + 1
+          const e = counts[cell.applianceId] || (counts[cell.applianceId] = { count: 0, owned: 0 })
+          e.count += 1
+          if (cell.owned === true) e.owned += 1
         }
       }
       return Object.entries(counts)
-        .map(([id, count]) => {
+        .map(([id, { count, owned }]) => {
           const numericId = Number(id)
           const p = palette.value.find(a => a.id === numericId)
           const baseLabel = baseLabelMap.value[numericId]
-          return { id, count, label: baseLabel || p?.label || id, icon: p?.icon || '' }
+          return { id, count, owned, missing: count - owned, label: baseLabel || p?.label || id, icon: p?.icon || '' }
         })
         .sort((a, b) => b.count - a.count)
     })
 
     const inventoryTotal = computed(() => inventoryList.value.reduce((s, i) => s + i.count, 0))
+
+    // 'all' | 'missing' — only used while owned-item tracking is enabled
+    const invFilter = ref('all')
+
+    const filteredInventoryList = computed(() =>
+      trackOwnedItems.value && invFilter.value === 'missing'
+        ? inventoryList.value.filter(i => i.missing > 0)
+        : inventoryList.value
+    )
+
+    // Update ownership bits for every placed cell of one appliance.
+    // mode: 'all' → all owned, 'none' → none owned, 'more' → one more, 'less' → one less.
+    function setItemOwned(itemId, mode) {
+      const id = Number(itemId)
+      const cells = flatGrid.value.filter(e => e.cell?.applianceId && Number(e.cell.applianceId) === id)
+      if (mode === 'all') {
+        cells.forEach(e => { e.cell.owned = true })
+      } else if (mode === 'none') {
+        cells.forEach(e => { e.cell.owned = false })
+      } else if (mode === 'more') {
+        const c = cells.find(e => e.cell.owned !== true)
+        if (c) c.cell.owned = true
+      } else if (mode === 'less') {
+        for (let i = cells.length - 1; i >= 0; i--) {
+          if (cells[i].cell.owned === true) { cells[i].cell.owned = false; break }
+        }
+      }
+    }
 
     // Canvas image drawing with top-crop (but avoid top-crop for 2D icons).
     // Images are cached in memory to avoid re-downloading on every redraw.
@@ -925,6 +988,9 @@ export default {
     })
 
     watch(inventoryList, () => { nextTick(scheduleRedrawPaletteCanvases) })
+    // Redraw when the All/Missing filter changes — rows removed and re-added by
+    // filtering get brand-new canvases that nothing else would paint.
+    watch(filteredInventoryList, () => { nextTick(scheduleRedrawPaletteCanvases) })
 
     function addAllToGrid() {
       for (const item of palette.value) {
@@ -3277,6 +3343,8 @@ export default {
       // bottom-bar inventory modal
       bbInventoryVisible, bbInvListEl, bbInvCanScrollUp, bbInvCanScrollDown,
       openBbInventory, closeBbInventory, scrollInvList, updateInvScrollChevrons,
+      // owned-item tracking
+      trackOwnedItems, invFilter, filteredInventoryList, setItemOwned,
       // palette toolbox state removed (handled in App)
       bbInvoke,
     }
@@ -3890,6 +3958,100 @@ export default {
   font-size: 13px;
   padding: 28px 0;
 }
+/* ---- Owned-item tracking (inventory) ---- */
+.inventory-filter {
+  display: inline-flex;
+  gap: 2px;
+  background: #eef2f7;
+  border-radius: 10px;
+  padding: 2px;
+  flex-shrink: 0;
+}
+.inventory-filter-btn {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.inventory-filter-btn.active {
+  background: #fff;
+  color: #1a56db;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+.inventory-row--missing {
+  background: #fff5f2;
+}
+.inventory-row--missing:hover {
+  background: #ffeae2;
+}
+.inventory-missing-tag {
+  color: #d43d0f;
+  background: #ffe8df;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.inventory-actions {
+  display: inline-flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+/* two-line row layout when owned tracking is on: name on top, tag + buttons below */
+.inventory-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.inventory-sub {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+.inventory-info .inventory-name {
+  width: 100%;
+}
+.inventory-action {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid #dde3ea;
+  border-radius: 4px;
+  background: #fff;
+  color: #4a5b6e;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.inventory-action:hover {
+  background: #eef4fb;
+  border-color: #9ec1ea;
+  color: #1a56db;
+}
+/* compact filter for the small mobile modal header */
+.bb-inv-header .inventory-filter {
+  padding: 1px;
+  border-radius: 8px;
+}
+.bb-inv-header .inventory-filter-btn {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 7px;
+}
 
 /* ---- Export popup menu ---- */
 .context-menu-backdrop {
@@ -4249,6 +4411,14 @@ html.dark .inventory-total-badge { background: #0e2a50; color: #6aabff; }
 html.dark .inventory-name { color: #c8dcf0; }
 html.dark .inventory-multiply { color: #4a6a88; }
 html.dark .inventory-empty { color: #4a6a88; }
+html.dark .inventory-filter { background: #152840; }
+html.dark .inventory-filter-btn { color: #7a9ab8; }
+html.dark .inventory-filter-btn.active { background: #1e3655; color: #6aabff; box-shadow: none; }
+html.dark .inventory-row--missing { background: #2b1a16; }
+html.dark .inventory-row--missing:hover { background: #3a221a; }
+html.dark .inventory-missing-tag { color: #ff9d78; background: #3d1f12; }
+html.dark .inventory-action { background: #152840; border-color: #24405e; color: #8ab0d0; }
+html.dark .inventory-action:hover { background: #1e3655; border-color: #35608c; color: #6aabff; }
 html.dark .bb-inv-dialog { background: #0d1b2e; }
 html.dark .bb-inv-header { border-bottom-color: #1d2e42; }
 html.dark .bb-inv-title { color: #dbe9ff; }
