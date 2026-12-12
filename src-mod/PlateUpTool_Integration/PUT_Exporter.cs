@@ -25,7 +25,7 @@ namespace PlateUpTool_Integration
         // ======================================================================================================================
         // State model matching src/store/restaurant.js DEFAULT_STATE
         public class PUTTab { public string id; public string label; public PUTTab() {} public PUTTab(string id, string label) { this.id = id; this.label = label; } }
-        public class PUTGridCell { public int x; public int y; public int applianceId; public int rotation; public int extraData; public List<string> tabIds; public string iid; public List<int> additionalData; }
+        public class PUTGridCell { public int x; public int y; public int applianceId; public int rotation; public int extraData; public List<string> tabIds; public string iid; public List<int> additionalData; public bool owned; }
         public class PUTLabel { public string id; public int? x; public int? y; public int? x2; public int? y2; public string text; public string anchorIid; public int? anchorX; public int? anchorY; }
         public class PUTState {
             public List<PUTTab> tabs = new List<PUTTab>() { new PUTTab("complete","Preview"), new PUTTab("structure","Structure"), new PUTTab("main","Generated") };
@@ -68,7 +68,8 @@ namespace PlateUpTool_Integration
         private void SetTabs(List<PUTTab> tabs) { exportState.tabs = tabs ?? new List<PUTTab>(); }
         private void ClearCells() { exportState.gridCells.Clear(); }
         private void AddCell(int x, int y, int applianceId, int rotation = 0, int extraData = 0, List<string> tabIds = null, string iid = null, List<int> additionalData = null) {
-            exportState.gridCells.Add(new PUTGridCell { x = x, y = y, applianceId = applianceId, rotation = rotation, extraData = extraData, tabIds = tabIds ?? new List<string>(), iid = iid, additionalData = additionalData });
+            // owned = true: appliances exported from the game physically exist in the kitchen
+            exportState.gridCells.Add(new PUTGridCell { x = x, y = y, applianceId = applianceId, rotation = rotation, extraData = extraData, tabIds = tabIds ?? new List<string>(), iid = iid, additionalData = additionalData, owned = true });
         }
         private void ClearWalls() { exportState.walls.Clear(); }
         private void AddWall(char orient, int x, int y, string type) { exportState.walls[$"{orient},{x},{y}"] = type; }
@@ -127,7 +128,7 @@ namespace PlateUpTool_Integration
             foreach (var kv in maskFreq) if (kv.Value > (maskFreq.ContainsKey(defaultTabMask) ? maskFreq[defaultTabMask] : 0)) defaultTabMask = kv.Key;
 
             bool customTabs = !(tabs.Count == 3 && tabs[0].id == "complete" && tabs[0].label == "Preview" && tabs[1].id == "structure" && tabs[1].label == "Structure" && tabs[2].id == "main" && tabs[2].label == "Base");
-            int flags = customTabs ? 1 : 0;
+            int flags = (customTabs ? 1 : 0) | 8; // bit3: optional owned-items section follows
 
             int xyIdxBits = Math.Max(1, (int)Math.Ceiling(Math.Log(roomWidth * roomHeight + 1, 2)));
             int xBits = Math.Max(1, (int)Math.Ceiling(Math.Log(roomWidth + 2, 2)));
@@ -238,6 +239,33 @@ namespace PlateUpTool_Integration
                 w.Write(itemCount, 8);
                 for (int ii = 0; ii < itemCount; ii++)
                     w.Write(items[ii], 32);
+            }
+
+            // Per-cell ownership bits (optional trailing section, announced by flags bit3).
+            // Writes whichever list is shorter (owned or not-owned) prefixed by an inverted
+            // flag, so typical layouts (all owned, or all not owned) cost just 2 bytes.
+            var ownedIdx = new List<int>();
+            var notOwnedIdx = new List<int>();
+            for (int ci = 0; ci < cells.Count; ci++)
+            {
+                if (cells[ci].owned) ownedIdx.Add(ci);
+                else notOwnedIdx.Add(ci);
+            }
+            bool ownedInverted = ownedIdx.Count <= notOwnedIdx.Count;
+            var ownedList = ownedInverted ? ownedIdx : notOwnedIdx;
+            w.Write(ownedInverted ? 1 : 0, 8);
+            if (ownedList.Count < 255)
+                w.Write(ownedList.Count, 8);
+            else
+            {
+                w.Write(255, 8);
+                w.Write(ownedList.Count & 0xFF, 8);
+                w.Write((ownedList.Count >> 8) & 0xFF, 8);
+            }
+            foreach (int idx in ownedList)
+            {
+                w.Write(idx & 0xFF, 8);
+                w.Write((idx >> 8) & 0xFF, 8);
             }
 
             var packed = w.Finish();
@@ -464,6 +492,27 @@ namespace PlateUpTool_Integration
                 }
             }
             catch { /* ignore malformed trailing SG data */ }
+
+            // Per-cell ownership bits (optional trailing section, announced by flags bit3).
+            // Legacy designs without the flag simply decode with owned = false for all cells.
+            try
+            {
+                if ((flags & 8) != 0 && !r.IsEOF)
+                {
+                    bool inv  = (r.Read(8) & 1) != 0;
+                    int n     = r.Read(8);
+                    if (n == 255) n = r.Read(8) | (r.Read(8) << 8);
+                    var listed = new HashSet<int>();
+                    for (int oi = 0; oi < n && !r.IsEOF; oi++)
+                        listed.Add(r.Read(8) | (r.Read(8) << 8));
+                    for (int ci = 0; ci < state.gridCells.Count; ci++)
+                    {
+                        bool isListed = listed.Contains(ci);
+                        state.gridCells[ci].owned = inv ? isListed : !isListed;
+                    }
+                }
+            }
+            catch { /* ignore malformed trailing owned section */ }
 
             return state;
         }

@@ -57,6 +57,13 @@
                   <svg v-else class="menu-icon" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="3" y="5" width="12" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><line x1="3" y1="5" x2="15" y2="11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
                   Show labels (lines/text/none)
                 </button>
+                <button :class="['menu-item', 'sub-item', { 'menu-item--active': trackOwnedItems }]" @click="toggleTrackOwnedItems">
+                  <svg class="menu-icon" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="currentColor" aria-hidden="true">
+                    <path d="M2.5 3.5A.5.5 0 0 1 3 3h4.5a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5zM2.5 6.5A.5.5 0 0 1 3 6h4.5a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5zm0 3A.5.5 0 0 1 3 9h2.5a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5zm0 3a.5.5 0 0 1 .5-.5h2.5a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5z"/>
+                    <path d="M14.854 4.146a.5.5 0 0 1 0 .708l-4 4a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L10.5 7.793l3.646-3.647a.5.5 0 0 1 .708 0z"/>
+                  </svg>
+                  Track owned items
+                </button>
                 <button class="menu-item sub-item" @click="openModsSettingsModal">
                   <svg class="menu-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.251.068a.5.5 0 0 1 .227.58L9.677 6.5H13a.5.5 0 0 1 .364.843l-8 8.5a.5.5 0 0 1-.842-.49L6.323 9.5H3a.5.5 0 0 1-.364-.843l8-8.5a.5.5 0 0 1 .615-.09z"/></svg>
                   MOD Support
@@ -348,6 +355,22 @@
               </button>
             </div>
 
+            <div class="settings-row">
+              <span class="settings-row-icon">
+                <svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="currentColor" aria-hidden="true">
+                  <path d="M2.5 3.5A.5.5 0 0 1 3 3h4.5a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5zM2.5 6.5A.5.5 0 0 1 3 6h4.5a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5zm0 3A.5.5 0 0 1 3 9h2.5a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5zm0 3a.5.5 0 0 1 .5-.5h2.5a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5z"/>
+                  <path d="M14.854 4.146a.5.5 0 0 1 0 .708l-4 4a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L10.5 7.793l3.646-3.647a.5.5 0 0 1 .708 0z"/>
+                </svg>
+              </span>
+              <span class="settings-row-body">
+                <span class="settings-row-title">Track Owned Items</span>
+                <span class="settings-row-desc">Mark which appliances you already own in the inventory</span>
+              </span>
+              <button :class="['settings-toggle', { active: trackOwnedItems }]" @click="toggleTrackOwnedItems" :aria-pressed="trackOwnedItems" aria-label="Toggle owned item tracking">
+                <span class="settings-toggle-thumb"></span>
+              </button>
+            </div>
+
             <button class="settings-row" @click="toggleLabelDisplayMode">
               <span class="settings-row-icon">
                 <svg v-if="labelDisplayMode === 0" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -531,6 +554,7 @@ import RestaurantSizeModal from './components/RestaurantSizeModal.vue'
 import { isDefaultState } from './store/restaurant'
 import { alert, confirm, toast } from './utils/ui'
 import { useTouchDebug } from './composables/useTouchDebug'
+import { trackOwnedItems, toggleTrackOwnedItems } from './composables/useOwnedTracking'
 import { modsEnabled, disabledModSteamIds, setModsEnabled, setDisabledModSteamIds, loadModSourceCatalog, migrateLegacyModSettings, isModEnabled as isModEnabledModSupport, isModPermanentlyEnabled } from './composables/useModSupport'
 import { enableSessionModsForCells } from './composables/useGrid'
 
@@ -1232,6 +1256,7 @@ export default {
       showCopiedToast, creditsHtml, openDonate, openFeedback, openGitHubIssues, openDiscord,
       showFeedbackModal, copyUrl, openSaveLoadMenu, darkMode, toggleDarkMode, openChangeSizeModal,
       toggleTeleporterLines, teleporterLines, toggleLabelDisplayMode, labelDisplayMode,
+      trackOwnedItems, toggleTrackOwnedItems,
       paletteDragActive, paletteDragItem, paletteDragPos, get2DApplianceIcon, isImageIcon,
       cellSize, state, onSizeChosen, onSizeCancelled, undo, showTouchDebug, toggleTouchDebug,
       applianceMapLoading,

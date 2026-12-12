@@ -436,7 +436,8 @@ async function addToGrid(item) {
     const [key] = selectedCells.value
     const [x, y] = key.split(',').map(Number)
     if (!grid.value[y][x]) {
-      grid.value[y][x] = { applianceId: item.id, rotation: 0, extraData: itemExtraData, tabIds: [tabId], iid: genInstanceId() }
+      // owned:false — anything placed in the web tool starts life as "not yet owned"
+      grid.value[y][x] = { applianceId: item.id, rotation: 0, extraData: itemExtraData, tabIds: [tabId], iid: genInstanceId(), owned: false }
       _autoTeleporterPair(x, y)
       return
     }
@@ -444,7 +445,7 @@ async function addToGrid(item) {
   for (let y = 0; y < grid.value.length; ++y) {
     for (let x = 0; x < grid.value[y].length; ++x) {
       if (!grid.value[y][x]) {
-        grid.value[y][x] = { applianceId: item.id, rotation: 0, extraData: itemExtraData, tabIds: [tabId], iid: genInstanceId() }
+        grid.value[y][x] = { applianceId: item.id, rotation: 0, extraData: itemExtraData, tabIds: [tabId], iid: genInstanceId(), owned: false }
         _autoTeleporterPair(x, y)
         return
       }
@@ -1687,9 +1688,11 @@ function confirmPaste() {
   const iidRemap = new Map()
   for (const [tKey, cell] of pastePendingTargetMap.value) {
     const [tx, ty] = tKey.split(',').map(Number)
-    // Assign a fresh iid to avoid duplicating instance ids
+    // Assign a fresh iid to avoid duplicating instance ids.
+    // Pasted/duplicated/blueprint cells are new instances the player has not bought,
+    // so ownership always resets to false (moving cells keeps its owned flag).
     const oldIid = cell.iid
-    let pastedCell = { ...cell, tabIds: [state.activeTabId] }
+    let pastedCell = { ...cell, tabIds: [state.activeTabId], owned: false }
     if (oldIid) {
       const newIid = genInstanceId()
       pastedCell.iid = newIid
@@ -1938,7 +1941,7 @@ function commitPaletteDrag() {
     const { x, y } = paletteDragHoverCell.value
     if (isPaletteDragDropValid(x, y)) {
       const dragExtraData = paletteDragItem.value.alternativeKey ?? 0
-      grid.value[y][x] = { applianceId: paletteDragItem.value.id, rotation: 0, extraData: dragExtraData, tabIds: [state.activeTabId], iid: genInstanceId() }
+      grid.value[y][x] = { applianceId: paletteDragItem.value.id, rotation: 0, extraData: dragExtraData, tabIds: [state.activeTabId], iid: genInstanceId(), owned: false }
       _autoTeleporterPair(x, y)
       placed = true
     }

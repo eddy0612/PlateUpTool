@@ -96,7 +96,8 @@ class BitReader {
 //     [1]  roomHeight
 //     [2]  URLVersion
 //     [3]  flags  (bit0=customTabs, bit1=legacy customActiveTab — consumed but ignored on load,
-//                  bit2=legacy extended wall codes; old hatchAlt9 now loads as hatch)
+//                  bit2=legacy extended wall codes; old hatchAlt9 now loads as hatch,
+//                  bit3=owned-section present — per-cell "do we own this?" bits)
 //     [4]  defaultTabMask
 //     [5-6] numCells  (uint16 LE)
 //     [7-8] numWalls  (uint16 LE)
@@ -134,7 +135,9 @@ function encodeState(stateObj) {
   }
 
   const customTabs = JSON.stringify(tabs) !== DEFAULT_TABS_JSON
-  const flags = (customTabs ? 1 : 0)
+  // bit3 announces the optional per-cell ownership section appended after the
+  // additionalData section; older decoders ignore both the flag and the trailing bytes.
+  const flags = (customTabs ? 1 : 0) | 8
 
   const xyIdxBits = Math.max(1, Math.ceil(Math.log2(roomWidth * roomHeight + 1)))
   const xBits = Math.max(1, Math.ceil(Math.log2(roomWidth + 2)))
@@ -239,6 +242,29 @@ function encodeState(stateObj) {
     const items = (c.additionalData || []).slice(0, 255)
     w.write(items.length, 8)
     for (const id of items) w.write(id >>> 0, 32)
+  }
+
+  // Per-cell ownership bits (optional trailing section, announced by flags bit3).
+  // Stores whichever list is shorter — the owned or the not-owned cell indices —
+  // so a typical web design (nothing owned) or a game export (everything owned)
+  // costs just two bytes. Layout: 1 byte inverted flag (bit0), then the count
+  // (1 byte, or 255 followed by uint16 LE for large lists), then uint16 LE indices.
+  const ownedIdx = []
+  const notOwnedIdx = []
+  cells.forEach((c, i) => { if (c.owned === true) ownedIdx.push(i); else notOwnedIdx.push(i) })
+  const list = ownedIdx.length <= notOwnedIdx.length ? ownedIdx : notOwnedIdx
+  const inverted = list === ownedIdx
+  w.write(inverted ? 1 : 0, 8)
+  if (list.length < 255) {
+    w.write(list.length, 8)
+  } else {
+    w.write(255, 8)
+    w.write(list.length & 0xFF, 8)
+    w.write((list.length >> 8) & 0xFF, 8)
+  }
+  for (const i of list) {
+    w.write(i & 0xFF, 8)
+    w.write((i >> 8) & 0xFF, 8)
   }
 
   return base64urlEncode(w.finish())
@@ -364,6 +390,24 @@ function decodeState(encoded) {
         }
       }
     } catch (e) { /* ignore malformed trailing SG data */ }
+
+    // Per-cell ownership bits (optional trailing section, announced by flags bit3).
+    // Designs without the section predate ownership tracking, so nothing is owned.
+    try {
+      if (flags & 8) {
+        const hasMore = () => (r._i < r._b.length || r._bits > 0)
+        const inverted = hasMore() && (r.read(8) & 1) !== 0
+        let n = hasMore() ? r.read(8) : 0
+        if (n === 255) { n = (hasMore() ? r.read(8) : 0) | ((hasMore() ? r.read(8) : 0) << 8) }
+        const listed = new Set()
+        for (let i = 0; i < n && hasMore(); i++) listed.add(r.read(8) | (r.read(8) << 8))
+        gridCells.forEach((c, i) => { c.owned = inverted ? listed.has(i) : !listed.has(i) })
+      } else {
+        gridCells.forEach(c => { c.owned = false })
+      }
+    } catch (e) {
+      gridCells.forEach(c => { c.owned = false })
+    }
 
     return { tabs, URLVersion, roomWidth, roomHeight, walls, gridCells, labels }
   } catch {
