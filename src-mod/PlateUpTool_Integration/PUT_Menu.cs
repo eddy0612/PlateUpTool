@@ -106,6 +106,18 @@ namespace PlateUpTool_Integration
                 AddButton("Capture diagnostic data", delegate {
                     DumpData();
                 });
+                // The one-off-per-release graphics dump (see PUT_GraphicDump): renders the
+                // game's own 3D and top-down 2D item PNGs for the ids listed there, straight
+                // into the 3D and 2D folders, so a new release's icons never have to be
+                // requested from the dev team.  Behind ENABLE_DEBUG like the localhost/dev
+                // export buttons above: it is a maintenance tool for the mod author, not
+                // something a player should be finding in the pause menu.
+                if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ENABLE_DEBUG")))
+                {
+                    AddButton("Dump item graphics (3D + 2D)", delegate {
+                        DumpGraphics();
+                    });
+                }
                 // Only ever shown to a remote client: the invisible view object that carries requests to
                 // the host is created by the HOST's PlateUpTool, so having no object here means the host
                 // is not running the mod and these buttons cannot do anything (PUT_Net explains why when
@@ -168,6 +180,22 @@ namespace PlateUpTool_Integration
             catch (Exception ex)
             {
                 PlateUpTool_Integration.TError("Failed to import into PlateUpTool: " + ex.Message);
+            }
+        }
+        void DumpGraphics()
+        {
+            PlateUpTool_Integration.TDbg("Dumping item graphics...");
+            try
+            {
+                // Rendering happens right here on the main thread - the menu callback already
+                // is one - using the game's own snapshot pipeline (PUT_GraphicDump explains
+                // why that is the only way to get byte-identical files).
+                PUT_GraphicDump.Run();
+                PlateUpTool_Integration.TDbg("DumpGraphics completed.");
+            }
+            catch (Exception ex)
+            {
+                PlateUpTool_Integration.TError("Failed to dump item graphics: " + ex.Message);
             }
         }
         void DumpData()

@@ -3561,7 +3561,7 @@
         "2DFilename": "2D_Teleporter-459840623.png",
         "ItemDescription": "Teleporter",
         "Reason": "",
-        "TeleporterLines" : true,
+        "TeleporterLines": true,
         "GameID": 459840623,
         "MapGameId": -1
     },
@@ -4196,6 +4196,216 @@
         "2DFilename": "2D_Buffet-Heated.png",
         "ItemDescription": "Buffet - Heated",
         "GameID": 524986663,
+        "MapGameId": -1
+    },
+    {
+        "OriginalFileName": "Bouquet--40629526.png",
+        "Keep": false,
+        "3DFilename": "",
+        "2DFilename": "",
+        "ItemDescription": "",
+        "Reason": "Cosmetic effect only",
+        "GameID": -40629526,
+        "MapGameId": -1
+    },
+    {
+        "OriginalFileName": "GrandfatherClock-1507185562.png",
+        "Keep": false,
+        "3DFilename": "",
+        "2DFilename": "",
+        "ItemDescription": "",
+        "Reason": "Cosmetic effect only",
+        "GameID": 1507185562,
+        "MapGameId": -1
+    },
+    {
+        "OriginalFileName": "Lamp-521450265.png",
+        "Keep": false,
+        "3DFilename": "",
+        "2DFilename": "",
+        "ItemDescription": "",
+        "Reason": "Cosmetic effect only",
+        "GameID": 521450265,
+        "MapGameId": -1
+    },
+    {
+        "OriginalFileName": "Painting--581366181.png",
+        "Keep": false,
+        "3DFilename": "",
+        "2DFilename": "",
+        "ItemDescription": "",
+        "Reason": "Cosmetic effect only",
+        "GameID": -581366181,
+        "MapGameId": -1
+    },
+    {
+        "OriginalFileName": "Painting--1630048742.png",
+        "Keep": false,
+        "3DFilename": "",
+        "2DFilename": "",
+        "ItemDescription": "",
+        "Reason": "Cosmetic effect only",
+        "GameID": -1630048742,
+        "MapGameId": -1
+    },
+    {
+        "OriginalFileName": "Sideboard-1747642978.png",
+        "Keep": false,
+        "3DFilename": "",
+        "2DFilename": "",
+        "ItemDescription": "",
+        "Reason": "Cosmetic effect only",
+        "GameID": 1747642978,
+        "MapGameId": -1
+    },
+    {
+        "OriginalFileName": "SuitofArmour-356727876.png",
+        "Keep": false,
+        "3DFilename": "",
+        "2DFilename": "",
+        "ItemDescription": "",
+        "Reason": "Cosmetic effect only",
+        "GameID": 356727876,
+        "MapGameId": -1
+    },
+    {
+        "OriginalFileName": "Skeleton-115181910.png",
+        "Keep": false,
+        "3DFilename": "",
+        "2DFilename": "",
+        "ItemDescription": "",
+        "Reason": "Cosmetic effect only",
+        "GameID": 115181910,
+        "MapGameId": -1
+    },
+    {
+        "OriginalFileName": "BatBunting--726518258.png",
+        "Keep": false,
+        "3DFilename": "",
+        "2DFilename": "",
+        "ItemDescription": "",
+        "Reason": "Cosmetic effect only",
+        "GameID": -726518258,
+        "MapGameId": -1
+    },
+    {
+        "OriginalFileName": "GhostBunting-1421565118.png",
+        "Keep": false,
+        "3DFilename": "",
+        "2DFilename": "",
+        "ItemDescription": "",
+        "Reason": "Cosmetic effect only",
+        "GameID": 1421565118,
+        "MapGameId": -1
+    },
+    {
+        "OriginalFileName": "PumpkinBunting-1982723607.png",
+        "Keep": false,
+        "3DFilename": "",
+        "2DFilename": "",
+        "ItemDescription": "",
+        "Reason": "Cosmetic effect only",
+        "GameID": 1982723607,
+        "MapGameId": -1
+    },
+    {
+        "OriginalFileName": "WallCandle-898862607.png",
+        "Keep": false,
+        "3DFilename": "",
+        "2DFilename": "",
+        "ItemDescription": "",
+        "Reason": "Cosmetic effect only",
+        "GameID": 898862607,
+        "MapGameId": -1
+    },
+    {
+        "OriginalFileName": "WallMountedBroom-1974518256.png",
+        "Keep": false,
+        "3DFilename": "",
+        "2DFilename": "",
+        "ItemDescription": "",
+        "Reason": "Cosmetic effect only",
+        "GameID": 1974518256,
+        "MapGameId": -1
+    },
+    {
+        "Keep": true,
+        "3DFilename": "3D_Bananas.png",
+        "2DFilename": "2D_Bananas.png",
+        "ItemDescription": "Bananas",
+        "GameID": 235355384,
+        "MapGameId": -1
+    },
+    {
+        "Keep": true,
+        "3DFilename": "3D_Strawberries.png",
+        "2DFilename": "2D_Strawberries.png",
+        "ItemDescription": "Strawberries",
+        "GameID": -699333907,
+        "MapGameId": -1
+    },
+    {
+        "Keep": true,
+        "3DFilename": "3D_RoastingTray.png",
+        "2DFilename": "2D_RoastingTray.png",
+        "ItemDescription": "Roasting Tray",
+        "GameID": -24460348,
+        "MapGameId": -1
+    },
+    {
+        "Keep": true,
+        "3DFilename": "3D_Beef.png",
+        "2DFilename": "2D_Beef.png",
+        "ItemDescription": "Beef",
+        "GameID": 1043887807,
+        "MapGameId": -1
+    },
+    {
+        "Keep": true,
+        "3DFilename": "3D_BrusselSprouts.png",
+        "2DFilename": "2D_BrusselSprouts.png",
+        "ItemDescription": "Brussel Sprouts",
+        "GameID": -201912116,
+        "MapGameId": -1
+    },
+    {
+        "Keep": true,
+        "3DFilename": "3D_GravyBoats.png",
+        "2DFilename": "2D_GravyBoats.png",
+        "ItemDescription": "Gravy Boats",
+        "GameID": -947924550,
+        "MapGameId": -1
+    },
+    {
+        "Keep": true,
+        "3DFilename": "3D_Horseradish.png",
+        "2DFilename": "2D_Horseradish.png",
+        "ItemDescription": "Horseradish",
+        "GameID": -1566800806,
+        "MapGameId": -1
+    },
+    {
+        "Keep": true,
+        "3DFilename": "3D_Parsnips.png",
+        "2DFilename": "2D_Parsnips.png",
+        "ItemDescription": "Parsnips",
+        "GameID": -760735962,
+        "MapGameId": -1
+    },
+    {
+        "Keep": true,
+        "3DFilename": "3D_PearTree.png",
+        "2DFilename": "2D_PearTree.png",
+        "ItemDescription": "Pear Tree",
+        "GameID": -1727691416,
+        "MapGameId": -1
+    },
+    {
+        "Keep": true,
+        "3DFilename": "3D_TreacleTins.png",
+        "2DFilename": "2D_TreacleTins.png",
+        "ItemDescription": "Treacle Tins",
+        "GameID": -546749992,
         "MapGameId": -1
     }
 ]
