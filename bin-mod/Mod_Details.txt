@@ -13,7 +13,9 @@ This mod provides two main options
 
 Ever been on a run and needed to do a large reorganization of your restaurant, or even just simply move a selection of appliances over a few spaces to make space for the latest card or appliance you have bought?  Its easy!  Just export to web tool, use group selection to highlight lots of cells, and drag them over - manipulate them however you like, then reimport them... its very satisfying!
 
-Note: Currently this only handles base game - modded appliances/recipes unlikely to work for now.
+In a multiplayer setup, if the host has this mod, then any player which also has the mod can open their designs in the PlateUpTool. The host can also change the settings so other players can import but this is disabled by default and only enabled for the current run.
+
+Note: This handles base game, and a couple of additional modded functionality. Other modded appliances/recipes are unlikely to work for now but are easy to add, and I am happy to work with mod developers to get their things added if possible.
 
 Export information
 ==================
@@ -36,3 +38,6 @@ C:\Users\us\Cloud-Drive\to_backup\Jasons\Projects\PlateUpTool\bin-mod\ModPreview
 Tags:
 Layouts
 
+Change Notes
+============
+Add support for multiplayer environments so players can export if both they and the host have the mod. Additionally, the host can enable it so other players can import however that enablement is for the current run only.
