@@ -4329,18 +4329,20 @@
         "MapGameId": -1
     },
     {
-        "Keep": true,
+        "Keep": false,
         "3DFilename": "3D_Bananas.png",
         "2DFilename": "2D_Bananas.png",
         "ItemDescription": "Bananas",
+        "Reason": "Game has no prefab for these - no idea why",
         "GameID": 235355384,
         "MapGameId": -1
     },
     {
-        "Keep": true,
+        "Keep": false,
         "3DFilename": "3D_Strawberries.png",
         "2DFilename": "2D_Strawberries.png",
         "ItemDescription": "Strawberries",
+        "Reason": "Game has no prefab for these - no idea why",
         "GameID": -699333907,
         "MapGameId": -1
     },
