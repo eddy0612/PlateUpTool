@@ -53,6 +53,16 @@
         "Various minor bug fixes and interfact cleanup, including internal rework",
         "Breaking change: Imports with 'chocolate icecream' from earlier releases may lose the chocolate setting"
       ]
+    },
+    {
+      "version": "1.5",
+      "date": "2026-12-12",
+      "title": "New 1.6 Menu items and better MOD support",
+      "items": [
+        "Added support for all the new 1.6 Menu items",
+        "MOD (Steam only) now supports optional client and host imports/exports",
+        "Flowerpots and footwear now included"
+      ]
     }
   ]
 }

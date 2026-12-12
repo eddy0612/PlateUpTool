@@ -82,6 +82,12 @@
     <Reference Include="Newtonsoft.Json">
       <HintPath>..\..\..\..\..\..\..\..\..\Program Files (x86)\Steam\steamapps\common\PlateUp\PlateUp\PlateUp_Data\Managed\Newtonsoft.Json.dll</HintPath>
     </Reference>
+    <!-- Sirenix.Serialization: GameDataObject derives from Odin's SerializedScriptableObject, so
+         touching any KitchenData GDO type (PUT_GraphicDump reads Appliance.Localisation.Name)
+         needs this assembly referenced too. -->
+    <Reference Include="Sirenix.Serialization">
+      <HintPath>..\..\..\..\..\..\..\..\..\Program Files (x86)\Steam\steamapps\common\PlateUp\PlateUp\PlateUp_Data\Managed\Sirenix.Serialization.dll</HintPath>
+    </Reference>
     <Reference Include="System" />
     <Reference Include="System.Core" />
     <Reference Include="System.Drawing" />
@@ -109,11 +115,17 @@
     <Reference Include="UnityEngine.IMGUIModule">
       <HintPath>..\..\..\..\..\..\..\..\..\Program Files (x86)\Steam\steamapps\common\PlateUp\PlateUp\PlateUp_Data\Managed\UnityEngine.IMGUIModule.dll</HintPath>
     </Reference>
+    <!-- UnityEngine.ImageConversionModule: ImageConversion.EncodeToPNG, the game's own PNG
+         encoder, used by PUT_GraphicDump so dumped icons are byte-identical to the game's. -->
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>..\..\..\..\..\..\..\..\..\Program Files (x86)\Steam\steamapps\common\PlateUp\PlateUp\PlateUp_Data\Managed\UnityEngine.ImageConversionModule.dll</HintPath>
+    </Reference>
   </ItemGroup>
   <ItemGroup>
     <Compile Include="PlateUpTool_Integration.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="PUT_Exporter.cs" />
+    <Compile Include="PUT_GraphicDump.cs" />
     <Compile Include="PUT_PngImport.cs" />
     <Compile Include="PUT_IdMap.cs" />
     <Compile Include="PUT_Menu.cs" />
