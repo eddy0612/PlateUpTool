@@ -33,6 +33,22 @@
 //     The base folder is the PUT_GRAPHICS_DIR environment variable when set, otherwise
 //     Application.persistentDataPath\PlateUpTool - the same layout as the web tool's
 //     dumpgraphics folder, with "3D" and "2D" subfolders inside.
+//
+// Provider icons: a handful of appliances (the item-source fridges - Beef, Milk, the meats,
+// etc.) show an extra icon floating above them in game.  Their prefabs carry an INACTIVE
+// child ("Quad") whose "Flat Image" material starts on a 1x1 TransparentPixel placeholder;
+// at runtime Kitchen.ItemSourceView (see KitchenMode.dll, on the appliance's "Fridge" node)
+// activates that child and sets its _Image to PrefabSnapshot.GetSnapshot of the item the
+// appliance provides (CItemProvider's provided item id).  The dump renders the bare prefab,
+// so without help the Quad stays inactive and the icon is missing.  DumpId therefore
+// reproduces the runtime behaviour for icon-bearing appliances - but on a THROWAWAY CLONE
+// of the prefab, never on the prefab asset itself: the clone gets the Quad activated and
+// the item snapshot assigned, both renders run against it, and afterwards the clone and
+// its material instances are destroyed.  (The first version of this mutated the prefab
+// asset's renderers and destroyed the material instances it created; that left the asset's
+// renderers referencing dead materials and every appliance instantiated from the prefab
+// afterwards rendered pink/magenta in game.  Nothing shared is ever touched now.)
+// RenderProviderIcons = false turns this off.
 
 using System;
 using System.Collections.Generic;
@@ -63,6 +79,15 @@ namespace PlateUpTool_Integration
         // The global shader property PrefabSnapshot zeroes around its renders; we set it
         // ourselves because the 2D path now calls Snapshot.RenderPrefabToTexture directly.
         private const string NightFadeProperty = "_NightFade";
+
+        // The shader property the provider-icon "Flat Image" material draws its texture in -
+        // the same id Kitchen.ItemSourceView sets when it activates the icon Quad in game.
+        private const string IconImageProperty = "_Image";
+
+        // Whether DumpId reproduces the in-game provider icon (see the file header).  Only
+        // affects appliances that actually have one (a CItemProvider with an item + a Quad
+        // renderer in the prefab); everything else renders exactly as before.
+        public static bool RenderProviderIcons = true;
 
         // Dumps every id from the list (or ids.txt).  Reports what happened through the
         // PlateUpTool menu when one is open, and always to the log.
@@ -150,38 +175,191 @@ namespace PlateUpTool_Integration
             // back the wrong view - the first build of this file wrote the 3D image into the
             // 2D folder exactly that way.)
 
+            // Provider icon (see the file header): for appliances that show one in game, both
+            // renders run against a throwaway clone of the prefab with the icon Quad active
+            // and the provided item's snapshot assigned to it - the prefab asset itself is
+            // never modified.  Null when the appliance has no icon, where the prefab is
+            // rendered directly exactly as before.
+            ProviderIconClone iconClone = CreateProviderIconClone(prefab, id);
+            GameObject renderTarget = iconClone != null ? iconClone.RenderObject : prefab;
+
             // Both renders also run under the example-lighting match: the dev team's icons
             // were rendered with the game's dedicated "Snapshot Lighting" light brighter
             // than the current game has it (see SnapshotLightBoost for how that was measured
             // and by how much).  Set MatchExampleLighting = false for the raw game look.
-            using (MatchExampleLighting ? new SnapshotLightBoost(TwoDIntensityFactor, new Color(TwoDLightTintR, TwoDLightTintG, TwoDLightTintB, 1f)) : null)
+            try
             {
-                // 2D top-down: rendered directly through Snapshot.RenderPrefabToTexture rather
-                // than PrefabSnapshot.GetSnapshot.  GetSnapshot hardcodes a 0.5 orthographic
-                // window (a 1x1 world-unit view from directly above), which crops anything taller
-                // than a tile - the Counter example came back edge-to-edge with the knobs and the
-                // cabinet sides missing.  The dev team's example icons are rendered from the same
-                // overhead camera but zoomed out 1.25x (measured: the eggs icon is 94x71 px in the
-                // examples vs 118x89 px from the game call, the same 1.25 ratio on both axes and
-                // the same world size once converted back), so RenderAppliance2D reproduces the
-                // example framing.  GetSnapshot also zeroes the _NightFade global around the
-                // render, so the helper does that too before calling Snapshot directly.
-                Texture2D twoD = RenderAppliance2D(prefab);
-                if (twoD != null)
+                using (MatchExampleLighting ? new SnapshotLightBoost(TwoDIntensityFactor, new Color(TwoDLightTintR, TwoDLightTintG, TwoDLightTintB, 1f)) : null)
                 {
-                    WritePng(Path.Combine(baseDir, "2D", fileName), twoD, id, "2D");
-                    UnityEngine.Object.Destroy(twoD);
+                    // 2D top-down: rendered directly through Snapshot.RenderPrefabToTexture rather
+                    // than PrefabSnapshot.GetSnapshot.  GetSnapshot hardcodes a 0.5 orthographic
+                    // window (a 1x1 world-unit view from directly above), which crops anything taller
+                    // than a tile - the Counter example came back edge-to-edge with the knobs and the
+                    // cabinet sides missing.  The dev team's example icons are rendered from the same
+                    // overhead camera but zoomed out 1.25x (measured: the eggs icon is 94x71 px in the
+                    // examples vs 118x89 px from the game call, the same 1.25 ratio on both axes and
+                    // the same world size once converted back), so RenderAppliance2D reproduces the
+                    // example framing.  GetSnapshot also zeroes the _NightFade global around the
+                    // render, so the helper does that too before calling Snapshot directly.
+                    Texture2D twoD = RenderAppliance2D(renderTarget);
+                    if (twoD != null)
+                    {
+                        WritePng(Path.Combine(baseDir, "2D", fileName), twoD, id, "2D");
+                        UnityEngine.Object.Destroy(twoD);
+                    }
+                }
+
+                using (MatchExampleLighting ? new SnapshotLightBoost(1f, Color.white) : null)
+                {
+                    // 3D: identical call to the game's appliance icon (GetApplianceSnapshot - the
+                    // 512x512 isometric view, night fade zeroed inside), with the boosted light.
+                    Texture2D threeD = PrefabSnapshot.GetApplianceSnapshot(renderTarget, skip_cache: true);
+                    WritePng(Path.Combine(baseDir, "3D", fileName), threeD, id, "3D");
+                    UnityEngine.Object.Destroy(threeD);
                 }
             }
-
-            using (MatchExampleLighting ? new SnapshotLightBoost(1f, Color.white) : null)
+            finally
             {
-                // 3D: identical call to the game's appliance icon (GetApplianceSnapshot - the
-                // 512x512 isometric view, night fade zeroed inside), with the boosted light.
-                Texture2D threeD = PrefabSnapshot.GetApplianceSnapshot(prefab, skip_cache: true);
-                WritePng(Path.Combine(baseDir, "3D", fileName), threeD, id, "3D");
-                UnityEngine.Object.Destroy(threeD);
+                if (iconClone != null) iconClone.Dispose();
             }
+        }
+
+        // A throwaway copy of an appliance prefab with its provider icon made visible, for
+        // the dump renders only.  RenderObject is what gets rendered; Dispose destroys the
+        // clone and every material instance the icon assignment created on it.  Nothing on
+        // the prefab asset or in any shared material/texture cache is ever modified here.
+        private sealed class ProviderIconClone : IDisposable
+        {
+            public GameObject RenderObject;
+
+            // Icon renderers on the clone whose material we instantiated - destroyed in
+            // Dispose so they cannot leak between dumps.
+            public readonly List<MeshRenderer> iconRenderers = new List<MeshRenderer>();
+
+            public void Dispose()
+            {
+                if (RenderObject == null) return;
+                foreach (MeshRenderer renderer in iconRenderers)
+                {
+                    // The instance created by .material on the CLONE - destroying it can
+                    // never affect the prefab asset or the shared "Flat Image" material.
+                    if (renderer != null) UnityEngine.Object.DestroyImmediate(renderer.material);
+                }
+                UnityEngine.Object.DestroyImmediate(RenderObject);
+                RenderObject = null;
+            }
+        }
+
+        // Reproduces Kitchen.ItemSourceView.UpdateData on a clone of the prefab:
+        //   Renderer.gameObject.SetActive(true);
+        //   Renderer.material.SetTexture("_Image", PrefabSnapshot.GetSnapshot(GetPrefab(IconPrefab)));
+        // where IconPrefab is the provided item id the view's update system takes from
+        // CItemProvider (provider.ProvidedItem; for a base appliance that is its serialized
+        // item, exposed as DefaultProvidedItem).  Icon renderers are found by duck-typing the
+        // prefab: any MeshRenderer whose shared material has the _Image property (the "Flat
+        // Image" material every icon Quad uses).  The game's own cached item snapshot is used
+        // as the texture - literally the same Texture2D the in-game icon displays.  Returns
+        // null (and changes nothing) when the appliance has no icon to draw.
+        private static ProviderIconClone CreateProviderIconClone(GameObject prefab, int id)
+        {
+            if (!RenderProviderIcons) return null;
+
+            int itemID = 0;
+            Appliance appliance = GameData.Main.Get(id) as Appliance;
+            if (appliance != null && appliance.Properties != null)
+            {
+                foreach (IApplianceProperty property in appliance.Properties)
+                {
+                    if (property is CItemProvider provider && provider.DefaultProvidedItem != 0)
+                    {
+                        itemID = provider.DefaultProvidedItem;
+                        break;
+                    }
+                }
+            }
+            if (itemID == 0) return null;   // no provider item -> the game would show no icon either
+
+            GameObject itemPrefab;
+            try
+            {
+                itemPrefab = GameData.Main.GetPrefab(itemID);
+            }
+            catch (Exception ex)
+            {
+                PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " provides item " + itemID + " but that item has no prefab - rendering without the provider icon. " + ex.Message);
+                return null;
+            }
+            if (itemPrefab == null)
+            {
+                PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " provides item " + itemID + " with a null prefab - rendering without the provider icon.");
+                return null;
+            }
+
+            // The same call ItemSourceView makes (cache included - this is the texture the
+            // in-game icon shows).  Never destroy it: it belongs to PrefabSnapshot's cache.
+            Texture2D icon = PrefabSnapshot.GetSnapshot(itemPrefab);
+            if (icon == null) return null;
+
+            // Find the icon renderers on the PREFAB first (read-only), so we know whether
+            // there is an icon at all before cloning anything.
+            List<MeshRenderer> prefabIconRenderers = new List<MeshRenderer>();
+            foreach (MeshRenderer renderer in prefab.GetComponentsInChildren<MeshRenderer>(includeInactive: true))
+            {
+                if (renderer.sharedMaterial != null && renderer.sharedMaterial.HasProperty(IconImageProperty))
+                    prefabIconRenderers.Add(renderer);
+            }
+            if (prefabIconRenderers.Count == 0)
+            {
+                // Has a provider item but no icon renderer in the prefab - nothing extra is
+                // drawn in game either (ItemSourceView's Renderer reference would be null).
+                return null;
+            }
+
+            // Clone, then apply the icon to the CLONE only.  The material instances created
+            // here belong to the clone and die with it (Dispose destroys them explicitly so
+            // they do not leak between dumps).
+            ProviderIconClone result = new ProviderIconClone
+            {
+                RenderObject = UnityEngine.Object.Instantiate(prefab),
+            };
+            result.RenderObject.name = prefab.name + " (PUT provider icon)";
+
+            // Match each prefab icon renderer to its clone counterpart by hierarchy path
+            // (Transform.Find with the full path; duplicates by name are still disambiguated
+            // because the path includes every ancestor name).
+            foreach (MeshRenderer source in prefabIconRenderers)
+            {
+                Transform cloneTransform = result.RenderObject.transform.Find(GetHierarchyPath(source.transform));
+                MeshRenderer cloneRenderer = cloneTransform != null ? cloneTransform.GetComponent<MeshRenderer>() : null;
+                if (cloneRenderer == null) continue;
+                cloneRenderer.gameObject.SetActive(true);   // the Quads ship inactive in the prefab
+                cloneRenderer.material.SetTexture(IconImageProperty, icon);   // instantiates on the clone
+                result.iconRenderers.Add(cloneRenderer);
+            }
+
+            if (result.iconRenderers.Count == 0)
+            {
+                result.Dispose();
+                return null;
+            }
+            PlateUpTool_Integration.TDbg("Graphic dump: id " + id + " has the provider icon (item " + itemID + ") - " + result.iconRenderers.Count + " icon renderer(s) rendered with the item snapshot.");
+            return result;
+        }
+
+        // Path of a transform relative to its root (root name excluded), for Transform.Find
+        // on the clone: "Quad" for a direct child, "Fridge/Quad" for a grandchild, etc.
+        private static string GetHierarchyPath(Transform transform)
+        {
+            string path = transform.name;
+            Transform current = transform.parent;
+            List<string> names = new List<string>();
+            while (current != null && current.parent != null)
+            {
+                names.Insert(0, current.name);
+                current = current.parent;
+            }
+            foreach (string name in names) path = name + "/" + path;
+            return path;
         }
 
         // Whether DumpId renders under SnapshotLightBoost (see that class for what and why).
