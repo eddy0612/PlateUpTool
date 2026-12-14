@@ -40,4 +40,4 @@ Layouts
 
 Change Notes
 ============
-Add support for multiplayer environments so players can export if both they and the host have the mod. Additionally, the host can enable it so other players can import however that enablement is for the current run only.
+Add support for multiplayer environments so players can export if both they and the host have the mod. Additionally, the host can enable it so other players can import however that enablement is for the current run only. Also add support for new feature to optionally see in inventory which things you own vs don't own.
