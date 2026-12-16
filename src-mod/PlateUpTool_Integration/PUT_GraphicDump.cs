@@ -31,8 +31,7 @@
 //   * Output goes to {base}\3D\{id} - {name}.png and {base}\2D\{id} - {name}.png, where
 //     {name} is the appliance's localised name (e.g. "-729493805 - Copying Desk.png").
 //     The base folder is the PUT_GRAPHICS_DIR environment variable when set, otherwise
-//     Application.persistentDataPath\PlateUpTool - the same layout as the web tool's
-//     dumpgraphics folder, with "3D" and "2D" subfolders inside.
+//     Application.persistentDataPath\PlateUpTool, with "3D" and "2D" subfolders inside.
 //
 // Provider icons: a handful of appliances (the item-source fridges - Beef, Milk, the meats,
 // etc.) show an extra icon floating above them in game.  Their prefabs carry an INACTIVE
@@ -202,10 +201,6 @@ namespace PlateUpTool_Integration
                 if (failures.Count > shown) summary += " (+" + (failures.Count - shown) + " more, see log)";
             }
             PlateUpTool_Integration.TDbg(summary);
-            foreach (string line in Directory.GetFiles(Path.Combine(baseDir, "3D")))
-                PlateUpTool_Integration.TDbg("  3D: " + line);
-            foreach (string line in Directory.GetFiles(Path.Combine(baseDir, "2D")))
-                PlateUpTool_Integration.TDbg("  2D: " + line);
             PUT_Menu.ShowMessage(summary);
         }
 
@@ -941,22 +936,20 @@ namespace PlateUpTool_Integration
         public static bool MatchExampleLighting = true;
 
         // Snapshot-light correction, fitted from the dev team's Counter example vs the in-game
-        // render (dumpgraphics fit.py / score.py / mixture.py).  Diagnostic renders proved the
-        // icons are lit solely by the game's dedicated "Snapshot Lighting" directional light:
-        // rendering with only that light is byte-identical to the base render, and the scene
-        // light alone renders black.  Best measured configuration is intensity-only: x1.25
-        // left a per-channel residual of (1.0014, 1.0191, 1.0374), and x1.274 landed at
-        // meanL1 3.4/765 with residual p95 0.0098 (vs 47.4/0.041 uncorrected).  Both obvious
-        // refinements measured WORSE and were reverted: a colour tilt on top of x1.274 scored
-        // 3.95, and bumping to x1.282 (the geometric mean of the remaining fit) scored 4.37 -
+        // render.  Measurements showed the icons are lit solely by the game's dedicated
+        // "Snapshot Lighting" directional light: rendering with only that light is
+        // byte-identical to the base render, and the scene light alone renders black.  Best
+        // measured configuration is intensity-only: x1.274 landed at meanL1 3.4/765 with
+        // residual p95 0.0098 (vs 47.4/0.041 uncorrected).  Two obvious refinements measured
+        // worse and were not kept: a colour tilt on top of x1.274, and bumping to x1.282 -
         // the byte-space metric is dominated by the red channel of the brown wood, which
         // responds sub-linearly, so more intensity is not more accurate.  x1.274 stands.
         private const float SnapshotLightIntensityFactor = 1.274f;
 
-        // The 2D top-down render needs its own extra brightness on top of the boost.  Diagnostic
-        // renders proved the 2D view is lit solely by "Snapshot Lighting" too (base is
-        // byte-identical to snapshot-only; scene-only is black), and two runs of the same
-        // uniform config reproduced fitK to 4 decimals - the system is stable.  The uniform
+        // The 2D top-down render needs its own extra brightness on top of the boost.  The 2D
+        // view is lit solely by "Snapshot Lighting" too (base is byte-identical to
+        // snapshot-only; scene-only is black), and repeat runs of the same uniform config
+        // reproduced the fit to 4 decimals - the system is stable.  The uniform
         // x1.127 total (1.274 x 1.127 ~ 1.436) leaves fitK (0.9963, 1.0561, 1.0215): red on
         // target, green ~5.5% dark, blue ~2% dark.  The tint below is that fit applied per
         // channel (light response measured linear for red, within ~3% for green/blue).
@@ -978,17 +971,12 @@ namespace PlateUpTool_Integration
 
             public SnapshotLightBoost(float extraIntensity, Color extraTint)
             {
-                List<Light> found = new List<Light>();
-                foreach (Light light in UnityEngine.Object.FindObjectsOfType<Light>())
-                {
-                    if (light.name.IndexOf("Snapshot", StringComparison.OrdinalIgnoreCase) >= 0)
-                        found.Add(light);
-                }
-                if (found.Count == 0)
+                Light[] found = FindSnapshotLights();
+                if (found.Length == 0)
                 {
                     PlateUpTool_Integration.TWarn("Graphic dump: no light with 'Snapshot' in its name found - rendering without the example lighting match.");
                 }
-                lights = found.ToArray();
+                lights = found;
                 colors = new Color[lights.Length];
                 intensities = new float[lights.Length];
                 for (int i = 0; i < lights.Length; i++)
@@ -1011,6 +999,18 @@ namespace PlateUpTool_Integration
             }
         }
 
+        // Every light with "Snapshot" in its name (the dedicated snapshot lighting rig).
+        private static Light[] FindSnapshotLights()
+        {
+            List<Light> found = new List<Light>();
+            foreach (Light light in UnityEngine.Object.FindObjectsOfType<Light>())
+            {
+                if (light.name.IndexOf("Snapshot", StringComparison.OrdinalIgnoreCase) >= 0)
+                    found.Add(light);
+            }
+            return found.ToArray();
+        }
+
         // The game's encoder, the same call the game itself makes when it saves icon PNGs
         // (ImageConversion.EncodeToPNG), which is what keeps the bytes identical.
         private static void WritePng(string path, Texture2D texture, int id, string which)
@@ -1027,13 +1027,34 @@ namespace PlateUpTool_Integration
             File.WriteAllBytes(path, png);
         }
 
-        // The 2D top-down icon render exactly as DumpId makes it (128x128, straight down,
-        // zoomed-out orthographic window, night fade zeroed), callable repeatedly with the
-        // lighting knobs changed in between.
+        // The 2D top-down icon render (128x128, straight down, zoomed-out orthographic window,
+        // night fade zeroed).
+        //
+        // The game's snapshot rig light ("Snapshot Lighting") is aimed 60 degrees from vertical
+        // (euler 330,180,180 -> forward (0,-0.5,-0.866)).  At that shallow angle the counter
+        // swatch shows a pronounced dark ring around the appliance silhouette (near/far
+        // luminance ~0.78) that the dev team's reference icons do not have.  Measurements
+        // showed the reference renders were made with the rig light aimed STRAIGHT DOWN:
+        // re-aiming the rig light to polar 0 reproduces the dev counter pixels within
+        // +/-1-2 RGB on both the coffee machine (484/16384 px differ >8, all on the machine
+        // itself) and the cupcake tray (431 px), and the dark ring disappears (near/far ~0.81,
+        // same as dev).  The re-aim is scoped to this 2D helper and restored afterwards; the
+        // 3D pass is untouched.
         private static Texture2D RenderAppliance2D(GameObject prefab)
         {
             float nightFade = Shader.GetGlobalFloat(NightFadeProperty);
             Shader.SetGlobalFloat(NightFadeProperty, 0f);
+            Light[] rig = FindSnapshotLights();
+            Quaternion[] savedRigRot = rig.Length > 0 ? new Quaternion[rig.Length] : null;
+            if (savedRigRot != null)
+            {
+                Quaternion straightDown = Quaternion.LookRotation(new Vector3(0f, -1f, 0f), Vector3.forward);
+                for (int i = 0; i < rig.Length; i++)
+                {
+                    savedRigRot[i] = rig[i].transform.rotation;
+                    rig[i].transform.rotation = straightDown;
+                }
+            }
             try
             {
                 Quaternion rotation = Quaternion.LookRotation(new Vector3(0f, 0f, 1f), Vector3.up);
@@ -1042,6 +1063,11 @@ namespace PlateUpTool_Integration
             }
             finally
             {
+                if (savedRigRot != null)
+                {
+                    for (int i = 0; i < rig.Length; i++)
+                        rig[i].transform.rotation = savedRigRot[i];
+                }
                 Shader.SetGlobalFloat(NightFadeProperty, nightFade);
             }
         }
