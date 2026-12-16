@@ -60,21 +60,26 @@
 // discipline as the provider-icon clone):
 //   * poses the rig's Animator(s) the way the game's own ApplianceView does
 //     (Animator.Update(0f) on an AlwaysAnimate animator);
-//   * attaches a copy of the sheet costume the LIVE in-game ghost wears ("Ghost Hat -
-//     Transparent" under its "Cosmetics" child - the prefab asset has no such child) and
-//     rebinds the costume's skinned-mesh bones onto the clone's own armature: Unity's
-//     Instantiate only remaps references that point inside the instantiated subtree, so the
-//     copy would otherwise stay skinned to the live ghost's bones and render far away from
-//     the clone;
+//   * attaches the sheet costume the ghost wears in game - "Ghost Hat - Transparent", a
+//     Hat-type PlayerCosmetic flagged DisableInGame (the internal ghost sheet, not a
+//     player-selectable costume; the appliance prefab asset has no such child) - pulled
+//     from the game's costume catalogue (GameData.Main), so the dump never depends on what
+//     happens to be in the current restaurant.  The costume's skinned-mesh bones are bound
+//     to the clone's own armature (the game's own PlayerOutfitComponent.SetupBones, plus a
+//     name-based rebind as a safety net): Unity's Instantiate only remaps references that
+//     point inside the instantiated subtree, so the copy would otherwise stay skinned to
+//     the costume prefab's own placeholder armature and render far away from the clone;
 //   * swaps the prepass-dependent ghost materials on the clone for a flat translucent
 //     "Universal Render Pipeline/Unlit" material tinted from the original's _Color0 - the
 //     in-game ghost reads as a flat see-through tint (the floor shows through it), and a lit
 //     shader would paint light shading onto it instead.  The costume's own "Simple
 //     Transparent" sheet material and the held tool's ordinary materials render fine under
 //     the snapshot camera and are kept exactly as the game has them.
-// The live ghost is found by scanning the loaded scenes for the game's instance of the
-// prefab, so dump from a restaurant that has the ghost on sale / broken - otherwise no sheet
-// costume exists to copy and the bare rig is dumped.  The prefab asset is never touched.
+// Only the sheet-wearing ghosts get a sheet: a MorphmanPlus character rig that the game
+// data ALSO marks as an automated helper (a Kitchen.CAutomatedInteractor property - all
+// four ghosts carry it; the host stand and buffet counters, whose rigs are the visible
+// host NPC / serving figure, and the plants/decorations do not).  The 3D view's 180
+// degree turn is limited to those same ghosts.  The prefab asset is never touched.
 // RenderGhostAppliances = false turns the clone/pose handling off; GhostMaterialFallback =
 // false keeps the original (invisible-in-snapshot) materials but still poses the rig.
 
@@ -118,12 +123,14 @@ namespace PlateUpTool_Integration
         public static bool RenderProviderIcons = true;
 
         // Whether DumpId handles ghost-appliance prefabs (see the file header): a prefab with
-        // any ACTIVE SkinnedMeshRenderer is treated as a ghost/animated character - the four
-        // ghostly appliances are the only ones like that today, and ordinary appliances have
-        // no skinned meshes at all, so this never changes their output.  On such prefabs the
-        // rig is posed, the live ghost's sheet costume is copied onto the clone, and the
-        // prepass-dependent ghost materials get the unlit translucent fallback before
-        // rendering.
+        // any ACTIVE SkinnedMeshRenderer is treated as a ghost/animated character.  Ordinary
+        // appliances have no skinned meshes at all, so this never changes their output; a
+        // handful of other animated props (swaying plants, buffet counters, host stand,
+        // decorations) also match and get posed like before.  On those the rig is posed and
+        // the prepass-dependent ghost materials get the unlit translucent fallback; the
+        // sheet costume (from the game's costume catalogue) and the 3D 180 degree turn go
+        // only to the sheet-wearing ghosts - character rigs the game data marks as automated
+        // helpers (see IsAutomatedHelper).
         public static bool RenderGhostAppliances = true;
 
         // Whether the ghost body's prepass-dependent materials ("Outlines Only" / "Player -
@@ -137,6 +144,14 @@ namespace PlateUpTool_Integration
         // by shader name (duck-typing, no hard assembly dependency) when deciding which
         // materials on the clone need the fallback.
         private const string GhostShaderName = "Outlines Only";
+
+        // The sheet costume the ghostly appliances wear in game: "Ghost Hat - Transparent", a
+        // Hat-type PlayerCosmetic flagged DisableInGame (the internal ghost sheet, not a
+        // player-selectable costume - the separate "Ghost Hat" costume is a normal hat).  Its
+        // id and asset name are read from the game data dump; the id is tried first and the
+        // name is the fallback in case the id ever shifts between game versions.
+        private const string GhostSheetCostumeName = "Ghost Hat - Transparent";
+        private const int GhostSheetCostumeId = 1601535819;
 
         // Dumps every id from the list (or ids.txt).  Reports what happened through the
         // PlateUpTool menu when one is open, and always to the log.
@@ -269,8 +284,10 @@ namespace PlateUpTool_Integration
                 }
 
                 // The sheet's face points away from the snapshot camera: turn the ghost 180
-                // degrees around the vertical axis for the 3D view only.  The 2D top-down
-                // dump above is already captured, so it keeps the game's own orientation.
+                // degrees around the vertical axis for the 3D view only - and only for the
+                // sheet-wearing ghosts, so other character rigs (host stand, buffet counters)
+                // keep the game's own orientation.  The 2D top-down dump above is already
+                // captured, so it keeps the game's own orientation either way.
                 // The turn has to happen INSIDE the hierarchy: Snapshot.RenderPrefabToTexture
                 // renders its own Instantiate of the clone and forces the ROOT rotation to a
                 // fixed isometric orientation, erasing any root turn.  Rotating the rig root
@@ -278,7 +295,7 @@ namespace PlateUpTool_Integration
                 // (skinned to the same bones) and the held tool.  The turn is about the rig's
                 // OWN vertical axis (local Y): the forced root orientation tilts the character
                 // in snapshot world space, so a world-Y turn would wobble it instead.
-                if (ghostClone != null)
+                if (ghostClone != null && ghostClone.SheetWearer)
                 {
                     foreach (Transform t in ghostClone.RenderObject.GetComponentsInChildren<Transform>(includeInactive: true))
                     {
@@ -314,6 +331,11 @@ namespace PlateUpTool_Integration
         private sealed class DumpClone : IDisposable
         {
             public GameObject RenderObject;
+
+            // Whether this clone is a sheet-wearing ghost (character rig + automated-helper
+            // marker, see CreateGhostClone): the 3D view's 180 degree turn and the sheet
+            // costume belong to those only - other animated rigs keep the game's own look.
+            public bool SheetWearer;
 
             // Icon renderers on the clone whose material we instantiated - destroyed in
             // Dispose so they cannot leak between dumps.
@@ -453,9 +475,10 @@ namespace PlateUpTool_Integration
         }
 
         // Ghost/animated appliance handling (see the file header).  A prefab with any ACTIVE
-        // SkinnedMeshRenderer is a ghost character (the four ghostly appliances; ordinary
-        // appliances have no skinned meshes).  Returns null - changing nothing - when there is
-        // nothing to do; otherwise a posed, material-fixed clone for the dump renders.
+        // SkinnedMeshRenderer is a ghost/animated character - the four sheet-wearing ghostly
+        // appliances plus a handful of other animated props (plants, buffet counters,
+        // decorations).  Returns null - changing nothing - when there is nothing to do;
+        // otherwise a posed, material-fixed clone for the dump renders.
         private static DumpClone CreateGhostClone(GameObject prefab, int id)
         {
             if (!RenderGhostAppliances) return null;
@@ -480,15 +503,21 @@ namespace PlateUpTool_Integration
                 return null;
             }
 
-            // The sheet costume lives on the LIVE in-game ghost, not on the prefab asset
-            // (see FindLiveGhost), so find the game's instance of this prefab first.
-            LiveGhost live = FindLiveGhost(prefab, id);
+            // A sheet-wearer is a MorphmanPlus character rig that the game data ALSO marks as
+            // an automated helper (Kitchen.CAutomatedInteractor) - the four spooky ghost
+            // helpers.  The rig check alone is not enough: the host stand and the buffet
+            // counters carry visible character rigs too (the host NPC, the serving figure),
+            // and those must stay sheet-free.  Props without a rig (plants, decorations) and
+            // rigs without the helper marker get no costume and no 3D turn.
+            bool characterRig = HasGhostCharacterRig(prefab);
+            bool sheetWearer = characterRig && IsAutomatedHelper(id);
 
             DumpClone result = new DumpClone
             {
                 RenderObject = UnityEngine.Object.Instantiate(prefab),
             };
             result.RenderObject.name = prefab.name + " (PUT ghost)";
+            result.SheetWearer = sheetWearer;
 
             // 1. Pose the rig.  The snapshot render happens in the same frame the clone is
             //    created, so the Animators never run on their own (and would be culled anyway -
@@ -503,114 +532,65 @@ namespace PlateUpTool_Integration
                 animator.Update(0f);
             }
 
-            // 1c. The sheet costume.  The in-game ghost wears a runtime-attached costume
-            //     ("Ghost Hat - Transparent" under the ghost's "Cosmetics" child - the prefab
-            //     asset has no such child).  Its semi-transparent meshes ARE the sheet that
-            //     makes the ghost look like a ghost in game.  Instantiate the LIVE costume and
-            //     place it exactly where the live one sits relative to the ghost root; it is
-            //     destroyed together with the clone.
+            // 1c. The sheet costume.  The ghostly appliances wear a sheet in game: the
+            //     "Ghost Hat - Transparent" costume.  Its semi-transparent meshes ARE the
+            //     sheet that makes the ghost look like a ghost.  It is pulled from the
+            //     game's costume catalogue (GameData.Main), so the dump never depends on
+            //     what happens to be in the current restaurant.  The costume is destroyed
+            //     together with the clone, and its skinned-mesh bones end up bound to the
+            //     clone's own armature (SetupBones + RebindCostumeBones) so the sheet
+            //     follows the posed body.
             bool costumeAttached = false;
-            if (live != null && live.Costume != null)
+            try
             {
-                try
+                GameObject costume = null;
+                if (sheetWearer)
                 {
-                    // Mirror the live parent chain (ghost root -> ... -> "Cosmetics" ->
-                    // costume) under the clone so the costume keeps its exact placement;
-                    // Transform has no matrix Decompose on this stripped build, so the
-                    // local TRS values are copied level by level instead.
-                    Transform cloneParent = result.RenderObject.transform;
-                    List<Transform> chain = new List<Transform>();
-                    for (Transform p = live.Costume.parent; p != null && p != live.Root; p = p.parent)
+                    // The Visual is authored around the character rig, so place it at the
+                    // clone root with an identity transform - the sheet is skinned, so its
+                    // rendered position comes from the bones, not from where the costume
+                    // node sits.
+                    PlayerCosmetic sheet = FindGhostSheetCostume();
+                    if (sheet != null && sheet.Visual != null)
                     {
-                        chain.Insert(0, p);
-                    }
-                    foreach (Transform p in chain)
-                    {
-                        Transform mirror = null;
-                        foreach (Transform c in cloneParent)
-                        {
-                            if (c.name == p.name) { mirror = c; break; }
-                        }
-                        if (mirror == null)
-                        {
-                            mirror = new GameObject(p.name).transform;
-                            mirror.SetParent(cloneParent, worldPositionStays: false);
-                        }
-                        mirror.localPosition = p.localPosition;
-                        mirror.localRotation = p.localRotation;
-                        mirror.localScale = p.localScale;
-                        cloneParent = mirror;
-                    }
-                    GameObject costume = UnityEngine.Object.Instantiate(live.Costume.gameObject);
-                    costume.name = live.Costume.name + " (PUT ghost costume)";
-                    costume.transform.SetParent(cloneParent, worldPositionStays: false);
-                    costume.transform.localPosition = live.Costume.localPosition;
-                    costume.transform.localRotation = live.Costume.localRotation;
-                    costume.transform.localScale = live.Costume.localScale;
-                    costumeAttached = true;
+                        // Find the ghost body renderer BEFORE instantiating the costume -
+                        // afterwards GetComponentsInChildren would pick up the costume's
+                        // own meshes too.
+                        SkinnedMeshRenderer body = FindGhostBodyRenderer(result.RenderObject);
+                        costume = UnityEngine.Object.Instantiate(sheet.Visual);
+                        costume.name = sheet.Visual.name + " (PUT ghost costume)";
+                        costume.transform.SetParent(result.RenderObject.transform, worldPositionStays: false);
+                        costume.transform.localPosition = Vector3.zero;
+                        costume.transform.localRotation = Quaternion.identity;
+                        costume.transform.localScale = Vector3.one;
 
-                    // Bone rebind.  The live costume's skinned meshes are bound to the
-                    // character's OWN skeleton (the costume system rebinds them at runtime -
-                    // the costume's placeholder "Armature" ships inactive).  Unity's
-                    // Instantiate only remaps references that point INSIDE the instantiated
-                    // subtree, so the copy's meshes would still be skinned to the LIVE
-                    // ghost's bones - drawn at the live ghost's position in the restaurant,
-                    // far from the snapshot clone.  Rebind every bone that does not live
-                    // under the clone to the identically-named bone under the clone's own
-                    // armature; that armature was already posed in step 1, so the sheet
-                    // follows the body.
-                    Transform cloneArmature = null;
-                    foreach (Transform t in result.RenderObject.GetComponentsInChildren<Transform>(includeInactive: true))
-                    {
-                        if (t.name == "Armature" && t.parent != null && t.parent.name == "MorphmanPlus") { cloneArmature = t; break; }
-                    }
-                    if (cloneArmature == null)
-                    {
-                        PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " ghost costume: clone has no 'MorphmanPlus/Armature' - cannot rebind costume bones.");
+                        // Seat the sheet on the clone's skeleton the way the game's own
+                        // costume system does (PlayerCosmeticSubview.AddAttachment ->
+                        // PlayerOutfitComponent.SetupBones).  That binding is positional
+                        // (bones assigned straight from the body renderer), so it works even
+                        // if bone names differ; the name-based rebind below is the safety
+                        // net for renderers SetupBones did not cover.
+                        PlayerOutfitComponent outfit = costume.GetComponent<PlayerOutfitComponent>();
+                        if (outfit != null && body != null)
+                        {
+                            outfit.SetupBones(body);
+                        }
                     }
                     else
                     {
-                        Dictionary<string, Transform> boneMap = CollectBoneMap(cloneArmature);
-                        int orphaned = 0;
-                        foreach (SkinnedMeshRenderer smr in costume.GetComponentsInChildren<SkinnedMeshRenderer>(includeInactive: true))
-                        {
-                            if (!PrefabActive(smr.transform)) continue;
-                            Transform[] bones = smr.bones;
-                            if (bones == null) continue;
-                            Transform[] fixedBones = new Transform[bones.Length];
-                            bool rebound = false;
-                            for (int i = 0; i < bones.Length; i++)
-                            {
-                                Transform bone = bones[i];
-                                if (bone != null && IsUnder(bone, result.RenderObject.transform))
-                                {
-                                    fixedBones[i] = bone;   // already inside the clone (its own placeholder armature)
-                                    continue;
-                                }
-                                Transform match = null;
-                                if (bone != null) boneMap.TryGetValue(bone.name, out match);
-                                fixedBones[i] = match != null ? match : bone;
-                                if (match != null) rebound = true;
-                                else orphaned++;
-                            }
-                            if (rebound) smr.bones = fixedBones;
-                            Transform rootBone = smr.rootBone;
-                            if (rootBone != null && !IsUnder(rootBone, result.RenderObject.transform))
-                            {
-                                Transform rb = null;
-                                if (boneMap.TryGetValue(rootBone.name, out rb)) smr.rootBone = rb;
-                            }
-                        }
-                        if (orphaned > 0)
-                        {
-                            PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " ghost costume: " + orphaned + " bone(s) had no match under the clone's armature - the sheet may render misplaced.");
-                        }
+                        PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " ghost costume: '" + GhostSheetCostumeName + "' not found in the game data - dumping the bare rig.");
                     }
                 }
-                catch (Exception ex)
+
+                if (costume != null)
                 {
-                    PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " ghost costume: attach failed: " + ex.Message);
+                    costumeAttached = true;
+                    RebindCostumeBones(costume, result.RenderObject, id);
                 }
+            }
+            catch (Exception ex)
+            {
+                PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " ghost costume: attach failed: " + ex.Message);
             }
 
             // 1b. Same cleanup KitchenMode's ApplianceGhostView.UpdateData does on its ghost
@@ -671,63 +651,149 @@ namespace PlateUpTool_Integration
                 }
             }
 
-            PlateUpTool_Integration.TDbg("Graphic dump: id " + id + " (" + prefab.name + ") is a ghost/animated appliance - rendered from a posed clone" + (costumeAttached ? " with the live ghost's sheet costume" : " (no live ghost costume found - bare rig)") + (GhostMaterialFallback ? " and ghost material fallback." : "."));
+            PlateUpTool_Integration.TDbg("Graphic dump: id " + id + " (" + prefab.name + ") is a ghost/animated appliance - rendered from a posed clone" + (costumeAttached ? " with the sheet costume from the costume catalogue" : sheetWearer ? " (no sheet costume available - bare rig)" : characterRig ? " (character rig, but not a sheet-wearing ghost - bare)" : " (not a sheet-wearing rig - bare)") + (GhostMaterialFallback ? " and ghost material fallback." : "."));
             return result;
         }
 
-        // The live in-game ghost for a prefab: the instance the game spawns in a restaurant
-        // for on-sale/broken appliance ghosts (Unity names instances "<prefab name>(Clone)"),
-        // plus the runtime-attached sheet costume under it (the game hangs "Ghost Hat -
-        // Transparent(Clone)" under the ghost's "Cosmetics" child; the prefab asset has no
-        // such child).  Null when no restaurant with this ghost is loaded - the dump then
-        // falls back to the bare rig.
-        private sealed class LiveGhost
+        // Rebind the costume's skinned-mesh bones onto the clone's own armature so the sheet
+        // follows the posed body.  Unity's Instantiate only remaps references that point
+        // inside the instantiated subtree, so a copied costume's meshes are still skinned to
+        // the costume prefab's own placeholder armature.  Bones that belong to the clone's
+        // OWN rig (under the clone, but not under the costume) are kept; anything else is
+        // rebound to the identically-named bone under the clone's armature, which was already
+        // posed in step 1.  PlayerOutfitComponent.SetupBones has usually already bound the
+        // sheet's renderers positionally; this pass only mops up the ones it missed.
+        private static void RebindCostumeBones(GameObject costume, GameObject clone, int id)
         {
-            public Transform Root;
-            public Transform Costume;
+            Transform cloneArmature = null;
+            foreach (Transform t in clone.GetComponentsInChildren<Transform>(includeInactive: true))
+            {
+                if (t.name == "Armature" && t.parent != null && t.parent.name == "MorphmanPlus") { cloneArmature = t; break; }
+            }
+            if (cloneArmature == null)
+            {
+                PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " ghost costume: clone has no 'MorphmanPlus/Armature' - cannot rebind costume bones.");
+                return;
+            }
+            Dictionary<string, Transform> boneMap = CollectBoneMap(cloneArmature);
+            Transform cloneRoot = clone.transform;
+            Transform costumeRoot = costume.transform;
+            int orphaned = 0;
+            foreach (SkinnedMeshRenderer smr in costume.GetComponentsInChildren<SkinnedMeshRenderer>(includeInactive: true))
+            {
+                if (!PrefabActive(smr.transform)) continue;
+                Transform[] bones = smr.bones;
+                if (bones == null) continue;
+                Transform[] fixedBones = new Transform[bones.Length];
+                bool rebound = false;
+                for (int i = 0; i < bones.Length; i++)
+                {
+                    Transform bone = bones[i];
+                    // Keep bones that are part of the clone's own rig; rebind bones from the
+                    // costume's placeholder armature (under the costume subtree).
+                    if (bone != null && IsUnder(bone, cloneRoot) && !IsUnder(bone, costumeRoot))
+                    {
+                        fixedBones[i] = bone;
+                        continue;
+                    }
+                    Transform match = null;
+                    if (bone != null) boneMap.TryGetValue(bone.name, out match);
+                    fixedBones[i] = match != null ? match : bone;
+                    if (match != null) rebound = true;
+                    else orphaned++;
+                }
+                if (rebound) smr.bones = fixedBones;
+                // rootBone: only rebind when it points outside the clone.  One under the
+                // costume's placeholder armature is kept as-is - that is how the approved
+                // ghost graphics were produced.
+                Transform rootBone = smr.rootBone;
+                if (rootBone != null && !IsUnder(rootBone, cloneRoot))
+                {
+                    Transform rb = null;
+                    if (boneMap.TryGetValue(rootBone.name, out rb)) smr.rootBone = rb;
+                }
+            }
+            if (orphaned > 0)
+            {
+                PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " ghost costume: " + orphaned + " bone(s) had no match under the clone's armature - the sheet may render misplaced.");
+            }
         }
 
-        private static LiveGhost FindLiveGhost(GameObject prefab, int id)
+        // Whether the prefab/clone is a MorphmanPlus character rig with an active skinned
+        // body.  All four ghostly appliances are - but so are the host stand and the buffet
+        // counters (their rigs are the visible host NPC / serving figure), so the rig check
+        // alone does NOT make something a sheet-wearer; IsAutomatedHelper narrows it down.
+        private static bool HasGhostCharacterRig(GameObject obj)
+        {
+            foreach (Transform t in obj.GetComponentsInChildren<Transform>(includeInactive: true))
+            {
+                if (t.name != "MorphmanPlus") continue;
+                foreach (SkinnedMeshRenderer smr in t.GetComponentsInChildren<SkinnedMeshRenderer>(includeInactive: true))
+                {
+                    if (PrefabActive(smr.transform)) return true;
+                }
+            }
+            return false;
+        }
+
+        // Whether the game data marks this appliance as an automated helper - a
+        // Kitchen.CAutomatedInteractor in its Properties list.  This is the game's own
+        // signal for "a character that acts on appliances in front of it", and all four
+        // sheet-wearing ghosts ("Spooky Helper" section) carry it.  None of the other
+        // animated props do: the host stand (CApplianceHostStand), the buffet counters
+        // (CProvidesBuffet) and the plants/decorations carry different properties or none.
+        // (Auto Plater / Combiner / Portioner also carry the marker, but they have no active
+        // skinned rig at all, so HasGhostCharacterRig already excludes them.)
+        private static bool IsAutomatedHelper(int id)
+        {
+            Appliance appliance;
+            if (GameData.Main == null || !GameData.Main.TryGet(id, out appliance) || appliance.Properties == null) return false;
+            foreach (IApplianceProperty property in appliance.Properties)
+            {
+                if (property is CAutomatedInteractor) return true;
+            }
+            return false;
+        }
+
+        // The ghost body's SkinnedMeshRenderer - the skeleton source PlayerOutfitComponent
+        // .SetupBones binds the sheet's meshes to (the game's own costume system passes the
+        // character's body renderer the same way).  Prefers the rig's "Body" node; falls
+        // back to the first active skinned mesh on the object.  Must be called BEFORE the
+        // costume is instantiated, or the costume's own meshes would be candidates too.
+        private static SkinnedMeshRenderer FindGhostBodyRenderer(GameObject obj)
+        {
+            SkinnedMeshRenderer fallback = null;
+            foreach (SkinnedMeshRenderer smr in obj.GetComponentsInChildren<SkinnedMeshRenderer>(includeInactive: true))
+            {
+                if (!PrefabActive(smr.transform)) continue;
+                if (smr.name == "Body") return smr;
+                if (fallback == null) fallback = smr;
+            }
+            return fallback;
+        }
+
+        // The sheet costume from the game's costume catalogue, scene-independently: looked up
+        // by its known id first, then by asset name in case the id ever shifts between game
+        // versions.  Null when the game data does not carry it (then the bare rig is dumped,
+        // with a warning).
+        private static PlayerCosmetic FindGhostSheetCostume()
         {
             try
             {
-                string prefabName = prefab.name;
-                for (int s = 0; s < UnityEngine.SceneManagement.SceneManager.sceneCount; s++)
+                GameData data = GameData.Main;
+                if (data == null) return null;
+                PlayerCosmetic sheet;
+                if (data.TryGet<PlayerCosmetic>(GhostSheetCostumeId, out sheet)) return sheet;
+                foreach (PlayerCosmetic cosmetic in data.Get<PlayerCosmetic>())
                 {
-                    UnityEngine.SceneManagement.Scene scene = UnityEngine.SceneManagement.SceneManager.GetSceneAt(s);
-                    if (!scene.isLoaded) continue;
-                    foreach (GameObject root in scene.GetRootGameObjects())
-                    {
-                        // Skip our own throwaway dump clones from earlier ids.
-                        if (root.name.Contains("(PUT")) continue;
-                        foreach (Transform t in root.GetComponentsInChildren<Transform>(includeInactive: true))
-                        {
-                            string n = t.name;
-                            if (n != prefabName && n != prefabName + "(Clone)" && n != prefabName + " (Clone)") continue;
-                            // Do not descend into a subtree that is already part of a match.
-                            bool insideMatch = false;
-                            for (Transform p = t.parent; p != null; p = p.parent)
-                            {
-                                if (p.name == prefabName || p.name == prefabName + "(Clone)" || p.name == prefabName + " (Clone)") { insideMatch = true; break; }
-                            }
-                            if (insideMatch) continue;
-                            Transform costume = null;
-                            foreach (Transform c in t.GetComponentsInChildren<Transform>(includeInactive: true))
-                            {
-                                if (c != t && c.name.Contains("Ghost Hat")) { costume = c; break; }
-                            }
-                            return new LiveGhost { Root = t, Costume = costume };
-                        }
-                    }
+                    if (cosmetic != null && cosmetic.name == GhostSheetCostumeName) return cosmetic;
                 }
-                PlateUpTool_Integration.TWarn("Graphic dump: id " + id + ": no live in-game ghost named '" + prefabName + "'(Clone) found in any loaded scene - is a restaurant with this ghost loaded?  Dumping the bare rig.");
-                return null;
             }
             catch (Exception ex)
             {
-                PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " live ghost scan failed: " + ex.Message);
-                return null;
+                PlateUpTool_Integration.TWarn("Graphic dump: ghost costume catalogue lookup failed: " + ex.Message);
             }
+            return null;
         }
 
         // Name -> Transform map of a subtree (first writer wins on duplicate names), used to
