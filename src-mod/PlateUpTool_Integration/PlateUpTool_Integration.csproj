@@ -112,6 +112,22 @@
     <Reference Include="UnityEngine.CoreModule">
       <HintPath>..\..\..\..\..\..\..\..\..\Program Files (x86)\Steam\steamapps\common\PlateUp\PlateUp\PlateUp_Data\Managed\UnityEngine.CoreModule.dll</HintPath>
     </Reference>
+    <!-- UnityEngine.AnimationModule: Animator + AnimatorCullingMode.  In this game build the
+         Animator class lives here (NOT in CoreModule as on a stock Unity install), which is why
+         PUT_GraphicDump's ghost-posing code needs this reference. -->
+    <Reference Include="UnityEngine.AnimationModule">
+      <HintPath>..\..\..\..\..\..\..\..\..\Program Files (x86)\Steam\steamapps\common\PlateUp\PlateUp\PlateUp_Data\Managed\UnityEngine.AnimationModule.dll</HintPath>
+    </Reference>
+    <!-- UnityEngine.AIModule: NavMeshObstacle, disabled on ghost-rig clones the same way
+         KitchenMode's ApplianceGhostView does (see PUT_GraphicDump.CreateGhostClone). -->
+    <Reference Include="UnityEngine.AIModule">
+      <HintPath>..\..\..\..\..\..\..\..\..\Program Files (x86)\Steam\steamapps\common\PlateUp\PlateUp\PlateUp_Data\Managed\UnityEngine.AIModule.dll</HintPath>
+    </Reference>
+    <!-- UnityEngine.VFXModule: VisualEffect, used to spot particle renderers (e.g. the ghost
+         rigs' "Knife Glint") and disable them on clones, again matching ApplianceGhostView. -->
+    <Reference Include="UnityEngine.VFXModule">
+      <HintPath>..\..\..\..\..\..\..\..\..\Program Files (x86)\Steam\steamapps\common\PlateUp\PlateUp\PlateUp_Data\Managed\UnityEngine.VFXModule.dll</HintPath>
+    </Reference>
     <Reference Include="UnityEngine.IMGUIModule">
       <HintPath>..\..\..\..\..\..\..\..\..\Program Files (x86)\Steam\steamapps\common\PlateUp\PlateUp\PlateUp_Data\Managed\UnityEngine.IMGUIModule.dll</HintPath>
     </Reference>

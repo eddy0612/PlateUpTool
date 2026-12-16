@@ -49,6 +49,34 @@
 // renderers referencing dead materials and every appliance instantiated from the prefab
 // afterwards rendered pink/magenta in game.  Nothing shared is ever touched now.)
 // RenderProviderIcons = false turns this off.
+//
+// Ghost appliances: the four "ghostly" appliances (Ghostly Rolling Pin, Ghost Knife, Ghostly
+// Clipboard, Ghost Scrubber) are prefabs of a whole ghost character (a MorphmanPlus rig: the
+// ghost body is a SkinnedMeshRenderer on the "Body" node, the tool it holds hangs off a hand
+// bone).  Dumping them raw only ever showed the tool: the ghost body is drawn with materials
+// that depend on the game's Ghosts-layer render setup (the "Outlines Only" URP shader plus a
+// vertex-colour prepass), which the snapshot camera never feeds - the body renders as zero
+// pixels.  DumpId therefore handles ghost prefabs on a THROWAWAY CLONE too (same dispose
+// discipline as the provider-icon clone):
+//   * poses the rig's Animator(s) the way the game's own ApplianceView does
+//     (Animator.Update(0f) on an AlwaysAnimate animator);
+//   * attaches a copy of the sheet costume the LIVE in-game ghost wears ("Ghost Hat -
+//     Transparent" under its "Cosmetics" child - the prefab asset has no such child) and
+//     rebinds the costume's skinned-mesh bones onto the clone's own armature: Unity's
+//     Instantiate only remaps references that point inside the instantiated subtree, so the
+//     copy would otherwise stay skinned to the live ghost's bones and render far away from
+//     the clone;
+//   * swaps the prepass-dependent ghost materials on the clone for a flat translucent
+//     "Universal Render Pipeline/Unlit" material tinted from the original's _Color0 - the
+//     in-game ghost reads as a flat see-through tint (the floor shows through it), and a lit
+//     shader would paint light shading onto it instead.  The costume's own "Simple
+//     Transparent" sheet material and the held tool's ordinary materials render fine under
+//     the snapshot camera and are kept exactly as the game has them.
+// The live ghost is found by scanning the loaded scenes for the game's instance of the
+// prefab, so dump from a restaurant that has the ghost on sale / broken - otherwise no sheet
+// costume exists to copy and the bare rig is dumped.  The prefab asset is never touched.
+// RenderGhostAppliances = false turns the clone/pose handling off; GhostMaterialFallback =
+// false keeps the original (invisible-in-snapshot) materials but still poses the rig.
 
 using System;
 using System.Collections.Generic;
@@ -88,6 +116,27 @@ namespace PlateUpTool_Integration
         // affects appliances that actually have one (a CItemProvider with an item + a Quad
         // renderer in the prefab); everything else renders exactly as before.
         public static bool RenderProviderIcons = true;
+
+        // Whether DumpId handles ghost-appliance prefabs (see the file header): a prefab with
+        // any ACTIVE SkinnedMeshRenderer is treated as a ghost/animated character - the four
+        // ghostly appliances are the only ones like that today, and ordinary appliances have
+        // no skinned meshes at all, so this never changes their output.  On such prefabs the
+        // rig is posed, the live ghost's sheet costume is copied onto the clone, and the
+        // prepass-dependent ghost materials get the unlit translucent fallback before
+        // rendering.
+        public static bool RenderGhostAppliances = true;
+
+        // Whether the ghost body's prepass-dependent materials ("Outlines Only" / "Player -
+        // Ghost") are swapped on the clone for the flat translucent unlit material (see the
+        // file header for why the originals can never render under the snapshot camera).  Set
+        // false to keep the originals - the ghost will then render tool-only, exactly like the
+        // raw dump did.
+        public static bool GhostMaterialFallback = true;
+
+        // The name of the game's custom URP shader the ghost bodies are drawn with.  Matched
+        // by shader name (duck-typing, no hard assembly dependency) when deciding which
+        // materials on the clone need the fallback.
+        private const string GhostShaderName = "Outlines Only";
 
         // Dumps every id from the list (or ids.txt).  Reports what happened through the
         // PlateUpTool menu when one is open, and always to the log.
@@ -180,8 +229,18 @@ namespace PlateUpTool_Integration
             // and the provided item's snapshot assigned to it - the prefab asset itself is
             // never modified.  Null when the appliance has no icon, where the prefab is
             // rendered directly exactly as before.
-            ProviderIconClone iconClone = CreateProviderIconClone(prefab, id);
-            GameObject renderTarget = iconClone != null ? iconClone.RenderObject : prefab;
+            DumpClone iconClone = CreateProviderIconClone(prefab, id);
+
+            // Ghost appliances (see the file header): ghost/animated character prefabs get the
+            // same throwaway-clone treatment - rig posed, skinned meshes force-updated, and
+            // the snapshot-invisible "Outlines Only" body materials swapped for a translucent
+            // ghost material.  Only when there is no icon clone (none of the ghost appliances
+            // provide items, so in practice the two never overlap).
+            DumpClone ghostClone = iconClone != null ? null : CreateGhostClone(prefab, id);
+
+            GameObject renderTarget = prefab;
+            if (iconClone != null) renderTarget = iconClone.RenderObject;
+            else if (ghostClone != null) renderTarget = ghostClone.RenderObject;
 
             // Both renders also run under the example-lighting match: the dev team's icons
             // were rendered with the game's dedicated "Snapshot Lighting" light brighter
@@ -209,6 +268,28 @@ namespace PlateUpTool_Integration
                     }
                 }
 
+                // The sheet's face points away from the snapshot camera: turn the ghost 180
+                // degrees around the vertical axis for the 3D view only.  The 2D top-down
+                // dump above is already captured, so it keeps the game's own orientation.
+                // The turn has to happen INSIDE the hierarchy: Snapshot.RenderPrefabToTexture
+                // renders its own Instantiate of the clone and forces the ROOT rotation to a
+                // fixed isometric orientation, erasing any root turn.  Rotating the rig root
+                // turns the posed bones, and with them the skinned body, the sheet costume
+                // (skinned to the same bones) and the held tool.  The turn is about the rig's
+                // OWN vertical axis (local Y): the forced root orientation tilts the character
+                // in snapshot world space, so a world-Y turn would wobble it instead.
+                if (ghostClone != null)
+                {
+                    foreach (Transform t in ghostClone.RenderObject.GetComponentsInChildren<Transform>(includeInactive: true))
+                    {
+                        if (t.name == "MorphmanPlus")
+                        {
+                            t.rotation = t.rotation * Quaternion.Euler(0f, 180f, 0f);
+                            break;
+                        }
+                    }
+                }
+
                 using (MatchExampleLighting ? new SnapshotLightBoost(1f, Color.white) : null)
                 {
                     // 3D: identical call to the game's appliance icon (GetApplianceSnapshot - the
@@ -221,20 +302,25 @@ namespace PlateUpTool_Integration
             finally
             {
                 if (iconClone != null) iconClone.Dispose();
+                if (ghostClone != null) ghostClone.Dispose();
             }
         }
 
-        // A throwaway copy of an appliance prefab with its provider icon made visible, for
-        // the dump renders only.  RenderObject is what gets rendered; Dispose destroys the
-        // clone and every material instance the icon assignment created on it.  Nothing on
-        // the prefab asset or in any shared material/texture cache is ever modified here.
-        private sealed class ProviderIconClone : IDisposable
+        // A throwaway copy of an appliance prefab used for one dump only (provider-icon and
+        // ghost handling share this container).  RenderObject is what gets rendered; Dispose
+        // destroys the clone, every material instance the icon assignment created on it, and
+        // any runtime-built replacement materials.  Nothing on the prefab asset or in any
+        // shared material/texture cache is ever modified here.
+        private sealed class DumpClone : IDisposable
         {
             public GameObject RenderObject;
 
             // Icon renderers on the clone whose material we instantiated - destroyed in
             // Dispose so they cannot leak between dumps.
             public readonly List<MeshRenderer> iconRenderers = new List<MeshRenderer>();
+
+            // Materials we created ourselves (ghost fallback bodies) - destroyed in Dispose.
+            public readonly List<Material> ownedMaterials = new List<Material>();
 
             public void Dispose()
             {
@@ -244,6 +330,10 @@ namespace PlateUpTool_Integration
                     // The instance created by .material on the CLONE - destroying it can
                     // never affect the prefab asset or the shared "Flat Image" material.
                     if (renderer != null) UnityEngine.Object.DestroyImmediate(renderer.material);
+                }
+                foreach (Material material in ownedMaterials)
+                {
+                    if (material != null) UnityEngine.Object.DestroyImmediate(material);
                 }
                 UnityEngine.Object.DestroyImmediate(RenderObject);
                 RenderObject = null;
@@ -260,7 +350,7 @@ namespace PlateUpTool_Integration
         // Image" material every icon Quad uses).  The game's own cached item snapshot is used
         // as the texture - literally the same Texture2D the in-game icon displays.  Returns
         // null (and changes nothing) when the appliance has no icon to draw.
-        private static ProviderIconClone CreateProviderIconClone(GameObject prefab, int id)
+        private static DumpClone CreateProviderIconClone(GameObject prefab, int id)
         {
             if (!RenderProviderIcons) return null;
 
@@ -318,7 +408,7 @@ namespace PlateUpTool_Integration
             // Clone, then apply the icon to the CLONE only.  The material instances created
             // here belong to the clone and die with it (Dispose destroys them explicitly so
             // they do not leak between dumps).
-            ProviderIconClone result = new ProviderIconClone
+            DumpClone result = new DumpClone
             {
                 RenderObject = UnityEngine.Object.Instantiate(prefab),
             };
@@ -360,6 +450,425 @@ namespace PlateUpTool_Integration
             }
             foreach (string name in names) path = name + "/" + path;
             return path;
+        }
+
+        // Ghost/animated appliance handling (see the file header).  A prefab with any ACTIVE
+        // SkinnedMeshRenderer is a ghost character (the four ghostly appliances; ordinary
+        // appliances have no skinned meshes).  Returns null - changing nothing - when there is
+        // nothing to do; otherwise a posed, material-fixed clone for the dump renders.
+        private static DumpClone CreateGhostClone(GameObject prefab, int id)
+        {
+            if (!RenderGhostAppliances) return null;
+
+            // Read-only scan of the prefab first: no active skinned mesh -> no ghost body ->
+            // nothing special needed (the vast majority of appliances land here).  NOTE: the
+            // "active" test must walk the activeSelf chain by hand - GameObject.activeInHierarchy
+            // is FALSE for objects that belong to a prefab ASSET (they are not part of any
+            // loaded scene hierarchy), which made this scan report zero active bodies for the
+            // ghost rigs even though their "Body" renderers ship active.
+            int totalSkinned = 0;
+            int activeSkinned = 0;
+            foreach (SkinnedMeshRenderer renderer in prefab.GetComponentsInChildren<SkinnedMeshRenderer>(includeInactive: true))
+            {
+                totalSkinned++;
+                if (PrefabActive(renderer.transform)) activeSkinned++;
+            }
+            if (totalSkinned == 0) return null;   // ordinary appliance, no skinned meshes at all
+            if (activeSkinned == 0)
+            {
+                PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " (" + prefab.name + ") has " + totalSkinned + " skinned mesh(es) but none active - rendered without ghost handling.");
+                return null;
+            }
+
+            // The sheet costume lives on the LIVE in-game ghost, not on the prefab asset
+            // (see FindLiveGhost), so find the game's instance of this prefab first.
+            LiveGhost live = FindLiveGhost(prefab, id);
+
+            DumpClone result = new DumpClone
+            {
+                RenderObject = UnityEngine.Object.Instantiate(prefab),
+            };
+            result.RenderObject.name = prefab.name + " (PUT ghost)";
+
+            // 1. Pose the rig.  The snapshot render happens in the same frame the clone is
+            //    created, so the Animators never run on their own (and would be culled anyway -
+            //    the clone is not on any camera).  ApplianceView poses appliances the same way
+            //    (Animator.Play + Animator.Update(0f)); AlwaysAnimate makes Update(0f) evaluate
+            //    the default state instead of skipping a culled animator.  (This game build's
+            //    UnityEngine names the culling property "cullingMode" - there is no cullingType.)
+            foreach (Animator animator in result.RenderObject.GetComponentsInChildren<Animator>(includeInactive: true))
+            {
+                if (!PrefabActive(animator.transform)) continue;
+                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                animator.Update(0f);
+            }
+
+            // 1c. The sheet costume.  The in-game ghost wears a runtime-attached costume
+            //     ("Ghost Hat - Transparent" under the ghost's "Cosmetics" child - the prefab
+            //     asset has no such child).  Its semi-transparent meshes ARE the sheet that
+            //     makes the ghost look like a ghost in game.  Instantiate the LIVE costume and
+            //     place it exactly where the live one sits relative to the ghost root; it is
+            //     destroyed together with the clone.
+            bool costumeAttached = false;
+            if (live != null && live.Costume != null)
+            {
+                try
+                {
+                    // Mirror the live parent chain (ghost root -> ... -> "Cosmetics" ->
+                    // costume) under the clone so the costume keeps its exact placement;
+                    // Transform has no matrix Decompose on this stripped build, so the
+                    // local TRS values are copied level by level instead.
+                    Transform cloneParent = result.RenderObject.transform;
+                    List<Transform> chain = new List<Transform>();
+                    for (Transform p = live.Costume.parent; p != null && p != live.Root; p = p.parent)
+                    {
+                        chain.Insert(0, p);
+                    }
+                    foreach (Transform p in chain)
+                    {
+                        Transform mirror = null;
+                        foreach (Transform c in cloneParent)
+                        {
+                            if (c.name == p.name) { mirror = c; break; }
+                        }
+                        if (mirror == null)
+                        {
+                            mirror = new GameObject(p.name).transform;
+                            mirror.SetParent(cloneParent, worldPositionStays: false);
+                        }
+                        mirror.localPosition = p.localPosition;
+                        mirror.localRotation = p.localRotation;
+                        mirror.localScale = p.localScale;
+                        cloneParent = mirror;
+                    }
+                    GameObject costume = UnityEngine.Object.Instantiate(live.Costume.gameObject);
+                    costume.name = live.Costume.name + " (PUT ghost costume)";
+                    costume.transform.SetParent(cloneParent, worldPositionStays: false);
+                    costume.transform.localPosition = live.Costume.localPosition;
+                    costume.transform.localRotation = live.Costume.localRotation;
+                    costume.transform.localScale = live.Costume.localScale;
+                    costumeAttached = true;
+
+                    // Bone rebind.  The live costume's skinned meshes are bound to the
+                    // character's OWN skeleton (the costume system rebinds them at runtime -
+                    // the costume's placeholder "Armature" ships inactive).  Unity's
+                    // Instantiate only remaps references that point INSIDE the instantiated
+                    // subtree, so the copy's meshes would still be skinned to the LIVE
+                    // ghost's bones - drawn at the live ghost's position in the restaurant,
+                    // far from the snapshot clone.  Rebind every bone that does not live
+                    // under the clone to the identically-named bone under the clone's own
+                    // armature; that armature was already posed in step 1, so the sheet
+                    // follows the body.
+                    Transform cloneArmature = null;
+                    foreach (Transform t in result.RenderObject.GetComponentsInChildren<Transform>(includeInactive: true))
+                    {
+                        if (t.name == "Armature" && t.parent != null && t.parent.name == "MorphmanPlus") { cloneArmature = t; break; }
+                    }
+                    if (cloneArmature == null)
+                    {
+                        PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " ghost costume: clone has no 'MorphmanPlus/Armature' - cannot rebind costume bones.");
+                    }
+                    else
+                    {
+                        Dictionary<string, Transform> boneMap = CollectBoneMap(cloneArmature);
+                        int orphaned = 0;
+                        foreach (SkinnedMeshRenderer smr in costume.GetComponentsInChildren<SkinnedMeshRenderer>(includeInactive: true))
+                        {
+                            if (!PrefabActive(smr.transform)) continue;
+                            Transform[] bones = smr.bones;
+                            if (bones == null) continue;
+                            Transform[] fixedBones = new Transform[bones.Length];
+                            bool rebound = false;
+                            for (int i = 0; i < bones.Length; i++)
+                            {
+                                Transform bone = bones[i];
+                                if (bone != null && IsUnder(bone, result.RenderObject.transform))
+                                {
+                                    fixedBones[i] = bone;   // already inside the clone (its own placeholder armature)
+                                    continue;
+                                }
+                                Transform match = null;
+                                if (bone != null) boneMap.TryGetValue(bone.name, out match);
+                                fixedBones[i] = match != null ? match : bone;
+                                if (match != null) rebound = true;
+                                else orphaned++;
+                            }
+                            if (rebound) smr.bones = fixedBones;
+                            Transform rootBone = smr.rootBone;
+                            if (rootBone != null && !IsUnder(rootBone, result.RenderObject.transform))
+                            {
+                                Transform rb = null;
+                                if (boneMap.TryGetValue(rootBone.name, out rb)) smr.rootBone = rb;
+                            }
+                        }
+                        if (orphaned > 0)
+                        {
+                            PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " ghost costume: " + orphaned + " bone(s) had no match under the clone's armature - the sheet may render misplaced.");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " ghost costume: attach failed: " + ex.Message);
+                }
+            }
+
+            // 1b. Same cleanup KitchenMode's ApplianceGhostView.UpdateData does on its ghost
+            //     container: NavMeshObstacles off (the clone is throwaway, but a live obstacle
+            //     in the scene would only confuse things), and particle/VFX renderers disabled -
+            //     the ghost rigs carry e.g. a "Knife Glint" VFX that would not survive the
+            //     snapshot render anyway.
+            foreach (UnityEngine.AI.NavMeshObstacle obstacle in result.RenderObject.GetComponentsInChildren<UnityEngine.AI.NavMeshObstacle>(includeInactive: true))
+            {
+                obstacle.enabled = false;
+            }
+            foreach (Renderer renderer in result.RenderObject.GetComponentsInChildren<Renderer>(includeInactive: true))
+            {
+                if (renderer.GetComponent<UnityEngine.VFX.VisualEffect>() != null) renderer.enabled = false;
+            }
+
+            // 2. No explicit skinned-mesh bake step: this game build's UnityEngine strips
+            //    SkinnedMeshRenderer.UpdateBounds/UpdateGeometricBounds/ForceUpdateVertices out
+            //    of the shipped assemblies (they are absent at runtime too, so reflection could
+            //    not call them either).  That is fine - once the bones above are posed, Unity
+            //    recomputes the skinned bounds and vertices from those bones itself during the
+            //    snapshot camera's culling/draw phase, so the body draws correctly without it.
+
+            // 3. Material fallback: the prefab's own ghost materials ("Outlines Only" /
+            //    "Player - Ghost") cannot reproduce the in-game look under the snapshot camera
+            //    (they depend on the Ghosts-layer vertex-colour prepass / ghost-view setup -
+            //    see file header), so prepass-dependent ghost-body materials get a pale
+            //    translucent emission material we build ourselves.  Materials that render fine
+            //    on their own (the sheet costume's "Simple Transparent" variant, the held
+            //    tool's ordinary materials) are kept exactly as the game has them.  Only the
+            //    CLONE's renderers are touched; the prefab's sharedMaterials stay put.
+            if (GhostMaterialFallback)
+            {
+                foreach (SkinnedMeshRenderer renderer in result.RenderObject.GetComponentsInChildren<SkinnedMeshRenderer>(includeInactive: true))
+                {
+                    if (!PrefabActive(renderer.transform)) continue;
+                    Material[] originals = renderer.sharedMaterials;
+                    bool anyGhostMaterial = false;
+                    foreach (Material material in originals)
+                    {
+                        if (IsGhostBodyMaterial(material))
+                        {
+                            anyGhostMaterial = true;
+                            break;
+                        }
+                    }
+                    if (!anyGhostMaterial) continue;   // ordinary materials (the held tool etc.) - left alone
+
+                    Material replacement = CreateGhostFallbackMaterial(originals);
+                    if (replacement == null) continue;
+                    result.ownedMaterials.Add(replacement);
+                    Material[] swapped = new Material[originals.Length];
+                    for (int i = 0; i < originals.Length; i++)
+                    {
+                        swapped[i] = IsGhostBodyMaterial(originals[i]) ? replacement : originals[i];
+                    }
+                    renderer.sharedMaterials = swapped;
+                }
+            }
+
+            PlateUpTool_Integration.TDbg("Graphic dump: id " + id + " (" + prefab.name + ") is a ghost/animated appliance - rendered from a posed clone" + (costumeAttached ? " with the live ghost's sheet costume" : " (no live ghost costume found - bare rig)") + (GhostMaterialFallback ? " and ghost material fallback." : "."));
+            return result;
+        }
+
+        // The live in-game ghost for a prefab: the instance the game spawns in a restaurant
+        // for on-sale/broken appliance ghosts (Unity names instances "<prefab name>(Clone)"),
+        // plus the runtime-attached sheet costume under it (the game hangs "Ghost Hat -
+        // Transparent(Clone)" under the ghost's "Cosmetics" child; the prefab asset has no
+        // such child).  Null when no restaurant with this ghost is loaded - the dump then
+        // falls back to the bare rig.
+        private sealed class LiveGhost
+        {
+            public Transform Root;
+            public Transform Costume;
+        }
+
+        private static LiveGhost FindLiveGhost(GameObject prefab, int id)
+        {
+            try
+            {
+                string prefabName = prefab.name;
+                for (int s = 0; s < UnityEngine.SceneManagement.SceneManager.sceneCount; s++)
+                {
+                    UnityEngine.SceneManagement.Scene scene = UnityEngine.SceneManagement.SceneManager.GetSceneAt(s);
+                    if (!scene.isLoaded) continue;
+                    foreach (GameObject root in scene.GetRootGameObjects())
+                    {
+                        // Skip our own throwaway dump clones from earlier ids.
+                        if (root.name.Contains("(PUT")) continue;
+                        foreach (Transform t in root.GetComponentsInChildren<Transform>(includeInactive: true))
+                        {
+                            string n = t.name;
+                            if (n != prefabName && n != prefabName + "(Clone)" && n != prefabName + " (Clone)") continue;
+                            // Do not descend into a subtree that is already part of a match.
+                            bool insideMatch = false;
+                            for (Transform p = t.parent; p != null; p = p.parent)
+                            {
+                                if (p.name == prefabName || p.name == prefabName + "(Clone)" || p.name == prefabName + " (Clone)") { insideMatch = true; break; }
+                            }
+                            if (insideMatch) continue;
+                            Transform costume = null;
+                            foreach (Transform c in t.GetComponentsInChildren<Transform>(includeInactive: true))
+                            {
+                                if (c != t && c.name.Contains("Ghost Hat")) { costume = c; break; }
+                            }
+                            return new LiveGhost { Root = t, Costume = costume };
+                        }
+                    }
+                }
+                PlateUpTool_Integration.TWarn("Graphic dump: id " + id + ": no live in-game ghost named '" + prefabName + "'(Clone) found in any loaded scene - is a restaurant with this ghost loaded?  Dumping the bare rig.");
+                return null;
+            }
+            catch (Exception ex)
+            {
+                PlateUpTool_Integration.TWarn("Graphic dump: id " + id + " live ghost scan failed: " + ex.Message);
+                return null;
+            }
+        }
+
+        // Name -> Transform map of a subtree (first writer wins on duplicate names), used to
+        // rebind the costume's skinned-mesh bones onto the clone's own armature.
+        private static Dictionary<string, Transform> CollectBoneMap(Transform root)
+        {
+            Dictionary<string, Transform> map = new Dictionary<string, Transform>();
+            foreach (Transform t in root.GetComponentsInChildren<Transform>(includeInactive: true))
+            {
+                if (!map.ContainsKey(t.name)) map[t.name] = t;
+            }
+            return map;
+        }
+
+        // Whether transform t is t's ancestor chain's member "ancestor" (t itself included).
+        private static bool IsUnder(Transform t, Transform ancestor)
+        {
+            for (Transform p = t; p != null; p = p.parent)
+            {
+                if (p == ancestor) return true;
+            }
+            return false;
+        }
+
+        // Whether a transform is active in its own hierarchy - the activeSelf chain walked by
+        // hand.  GameObject.activeInHierarchy cannot be used on prefab ASSETS (objects that
+        // were never instantiated into a scene report false no matter what), and DumpId scans
+        // both prefab assets and scene clones with the same helper.
+        private static bool PrefabActive(Transform transform)
+        {
+            while (transform != null)
+            {
+                if (!transform.gameObject.activeSelf) return false;
+                transform = transform.parent;
+            }
+            return true;
+        }
+
+        // Whether a material is one of the game's ghost-body materials, i.e. one that renders
+        // the ghost appliance's body and cannot reproduce its in-game look under the snapshot
+        // camera.  Two families exist on the ghost rigs:
+        //   - "Outlines Only": depends on the Ghosts-layer vertex-colour prepass (file header);
+        //   - "Player - Ghost" / "Player - Ghost Visible": the game's own ghost-player body
+        //     materials.  The rig's active Body skinned mesh carries "Player - Ghost" over the
+        //     ordinary chibi character body mesh (same bounds as the game's other ~80 "Body"
+        //     meshes), so without a swap the dump shows a solid, shaded, human-looking body -
+        //     in-game that body is drawn semi-transparent and ghost-tinted instead (the
+        //     restaurant swaps ghost bodies to GhostReplaceMaterial*, see KitchenMode's
+        //     ApplianceGhostView).  The tools held in the ghost's hands use ordinary materials
+        //     (e.g. "Metal- Shiny"/"Wood - Dark") and are deliberately left alone.
+        private static bool IsGhostBodyMaterial(Material material)
+        {
+            if (material == null) return false;
+            string shaderName = null;
+            try { if (material.shader != null) shaderName = material.shader.name; } catch { }
+
+            // "Outlines Only" needs the Ghosts-layer vertex-colour prepass - it renders
+            // nothing (or solid garbage) under the snapshot camera, so it always swaps.
+            if (shaderName == GhostShaderName) return true;
+
+            string name = material.name;
+            if (name != "Player - Ghost" && name != "Player - Ghost Visible") return false;
+
+            // The sheet costume's "White" mesh carries "Player - Ghost Visible" on
+            // "Simple Transparent" (alpha ~0.15) - that IS the in-game sheet look and it
+            // renders fine under the snapshot camera, so keep it.  Ordinary rendering
+            // shaders never need the swap; only a missing/unknown shader (prepass-
+            // dependent ghost variant) does.
+            if (shaderName == "Simple Transparent" || shaderName == "Simple Flat") return false;
+            if (shaderName != null && shaderName.StartsWith("Universal Render Pipeline/")) return false;
+            return true;
+        }
+
+        // Builds the translucent ghost material used in place of the game's ghost-body materials
+        // (see CreateGhostClone/IsGhostBodyMaterial).  Tint comes from the original material's
+        // _Color0 when it has one (the ghostly blue the game tints ghosts with), else a default
+        // pale blue; emission (keyword-enabled) is the brightness floor that stops the
+        // open-sheet body's interior faces from rendering black under the snapshot light.
+        // Returns null (with a warning) when no suitable shader can be found, leaving the
+        // original materials in place.  The caller owns the returned material and destroys it
+        // with the clone.
+        private static Material CreateGhostFallbackMaterial(Material[] originals)
+        {
+            // In-game the ghost reads as a FLAT translucent tint - the flooring colour shows
+            // through the sheet and there is no lit shading on the body at all.  A LIT shader
+            // (URP Lit / Standard) responds to the snapshot lights, which painted grey shading
+            // onto the character under the sheet; an UNLIT shader ignores lights entirely and
+            // paints one flat colour, so prefer "Universal Render Pipeline/Unlit" and only
+            // fall back to a lit shader (with the emission floor below) if it is missing.
+            Color tint = new Color(0.78f, 0.87f, 1f, 0.55f);
+            foreach (Material material in originals)
+            {
+                if (!IsGhostBodyMaterial(material)) continue;
+                if (material.HasProperty("_Color0"))
+                {
+                    // The game's ghost tint (_Color0) is a saturated blue; in-game the body
+                    // reads as a PALE ghost (the shader blends it with light/whiteness), so
+                    // blend halfway to white to keep the hue but get that pale look.
+                    Color source = material.GetColor("_Color0");
+                    tint = new Color(source.r * 0.5f + 0.5f, source.g * 0.5f + 0.5f, source.b * 0.5f + 0.5f, 0.55f);
+                }
+                break;
+            }
+
+            Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
+            bool unlit = shader != null;
+            if (!unlit) shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (!unlit && shader == null) shader = Shader.Find("Standard");
+            if (shader == null)
+            {
+                PlateUpTool_Integration.TWarn("Graphic dump: no Unlit/Lit/Standard shader found for the ghost material fallback - keeping the original (snapshot-invisible) ghost materials.");
+                return null;
+            }
+
+            Material result = new Material(shader);
+            result.name = "PUT ghost fallback";
+            // Universal RP (Un)Lit: _Surface 1 = transparent blend mode.  Classic Standard: _Mode 2 = Fade.
+            if (result.HasProperty("_Surface")) result.SetFloat("_Surface", 1f);
+            if (result.HasProperty("_Blend")) result.SetFloat("_Blend", 0f);
+            if (result.HasProperty("_AlphaClip")) result.SetFloat("_AlphaClip", 0f);
+            if (result.HasProperty("_Mode")) result.SetFloat("_Mode", 2f);
+            if (result.HasProperty("_Cull")) result.SetFloat("_Cull", 0f);   // ghosts read from every side
+            if (result.HasProperty("_BaseColor")) result.SetColor("_BaseColor", tint);
+            if (result.HasProperty("_Color")) result.SetColor("_Color", tint);
+            if (!unlit)
+            {
+                // Lit-shader fallback only.  The ghost body mesh is an open sheet (the topology
+                // has ~940 boundary edges), so with culling off the snapshot camera sees
+                // interior faces whose normals point away from the light; purely lit shading
+                // renders those black, which read as torn, wrongly-oriented patches on the
+                // body.  Emission is the floor that keeps every face at least ghost-tinted
+                // regardless of its normal.  Both URP Lit and Standard gate emission behind
+                // the _EMISSION keyword, so set _EmissionColor AND enable it.
+                if (result.HasProperty("_EmissionColor"))
+                {
+                    result.SetColor("_EmissionColor", new Color(tint.r * 0.9f, tint.g * 0.9f, tint.b * 0.9f, 1f));
+                    result.EnableKeyword("_EMISSION");
+                }
+            }
+            if (result.HasProperty("_ZWrite")) result.SetFloat("_ZWrite", 0f);
+            return result;
         }
 
         // Whether DumpId renders under SnapshotLightBoost (see that class for what and why).
