@@ -110,14 +110,12 @@
         "MapGameId": -1
     },
     {
-        "OriginalFileName": "Barrel-1569358344.png",
-        "Keep": false,
-        "ID": 10,
-        "3DFilename": "",
-        "2DFilename": "",
-        "ItemDescription": "",
-        "Reason": "Cosmetic effect only",
+        "Keep": true,
+        "3DFilename": "3D_CosyBarrel.png",
+        "2DFilename": "2D_CosyBarrel.png",
+        "ItemDescription": "Barrel",
         "GameID": 1569358344,
+        "Reason": "Cosmetic effect but can be used as placeholder",
         "MapGameId": -1
     },
     {
@@ -4392,6 +4390,14 @@
         "2DFilename": "2D_TreacleTins.png",
         "ItemDescription": "Treacle Tins",
         "GameID": -546749992,
+        "MapGameId": -1
+    },
+    {
+        "Keep": true,
+        "3DFilename": "3D_RefinedSideboard.png",
+        "2DFilename": "2D_RefinedSideboard.png",
+        "ItemDescription": "Sideboard",
+        "GameID": 1747642978,
         "MapGameId": -1
     }
 ]
